@@ -22,6 +22,7 @@
 - [衣物录入与分类共享接口契约](api/wardrobe-entry.md)
 - [云模型接入与成本方案](design/cloud-model-api.md)
 - [B 线云模型增量开发提示词](plans/cloud-model-api-b-line.md)
+- [MVP 补齐交接](handoff/mvp-completion.md)
 - [项目创意文档](../../AI数字衣橱（Wardrobe%20AI）创意文档.md)
 - [MVP 技术设计](../superpowers/specs/2026-07-22-wardrobe-ai-mvp-design.md)
 - [MVP 实施计划](../superpowers/plans/2026-07-22-wardrobe-ai-mvp-plan.md)
