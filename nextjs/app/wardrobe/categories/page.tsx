@@ -27,23 +27,33 @@ export default function CategoriesPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   async function load() {
-    const response = await fetch("/api/categories");
-    if (response.status === 401) {
-      router.push("/auth/login");
-      return;
-    }
-    if (!response.ok) {
-      toast.error(await readError(response));
+    try {
+      const response = await fetch("/api/categories");
+      if (response.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      if (!response.ok) {
+        const message = await readError(response);
+        setLoadError(message);
+        toast.error(message);
+        return;
+      }
+      const body = (await response.json()) as { items: CategoryResponse[] };
+      setItems(body.items);
+      setDrafts(Object.fromEntries(body.items.map((item) => [item.id, item.name])));
+      setLoadError(null);
+    } catch {
+      const message = "网络异常，请重试";
+      setLoadError(message);
+      toast.error(message);
+    } finally {
       setLoading(false);
-      return;
     }
-    const body = (await response.json()) as { items: CategoryResponse[] };
-    setItems(body.items);
-    setDrafts(Object.fromEntries(body.items.map((item) => [item.id, item.name])));
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -53,34 +63,43 @@ export default function CategoriesPage() {
   async function createCategory(event: FormEvent) {
     event.preventDefault();
     setPendingId("create");
-    const response = await fetch("/api/categories", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    setPendingId(null);
-    if (!response.ok) {
-      toast.error(await readError(response));
-      return;
+    try {
+      const response = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) {
+        toast.error(await readError(response));
+        return;
+      }
+      setName("");
+      await load();
+    } catch {
+      toast.error("网络异常，请重试");
+    } finally {
+      setPendingId(null);
     }
-    setName("");
-    await load();
   }
 
   async function renameCategory(id: string) {
     setPendingId(id);
-    const response = await fetch(`/api/categories/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: drafts[id] ?? "" }),
-    });
-    setPendingId(null);
-    if (!response.ok) {
-      toast.error(await readError(response));
+    try {
+      const response = await fetch(`/api/categories/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: drafts[id] ?? "" }),
+      });
+      if (!response.ok) {
+        toast.error(await readError(response));
+        return;
+      }
       await load();
-      return;
+    } catch {
+      toast.error("网络异常，请重试");
+    } finally {
+      setPendingId(null);
     }
-    await load();
   }
 
   async function removeCategory(id: string) {
@@ -88,13 +107,18 @@ export default function CategoriesPage() {
       return;
     }
     setPendingId(id);
-    const response = await fetch(`/api/categories/${id}`, { method: "DELETE" });
-    setPendingId(null);
-    if (!response.ok) {
-      toast.error(await readError(response));
-      return;
+    try {
+      const response = await fetch(`/api/categories/${id}`, { method: "DELETE" });
+      if (!response.ok) {
+        toast.error(await readError(response));
+        return;
+      }
+      await load();
+    } catch {
+      toast.error("网络异常，请重试");
+    } finally {
+      setPendingId(null);
     }
-    await load();
   }
 
   return (
@@ -119,6 +143,11 @@ export default function CategoriesPage() {
           </form>
         </CardContent>
       </Card>
+      {loadError ? (
+        <Button type="button" variant="outline" onClick={() => void load()}>
+          重试
+        </Button>
+      ) : null}
       <ul className="flex flex-col gap-2">
         {loading ? null : items.map((item) => (
           <li key={item.id} className="flex items-center gap-2 rounded-lg border p-3">

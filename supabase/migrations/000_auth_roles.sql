@@ -1,26 +1,6 @@
 -- GoTrue 已创建 auth.users 之后执行。
--- 补齐 PostgREST 角色与 auth.uid()。vanilla Postgres 不会自带这两样。
-
-DO $$
-BEGIN
-  CREATE ROLE anon NOLOGIN NOINHERIT;
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  CREATE ROLE authenticated NOLOGIN NOINHERIT;
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
-EXCEPTION
-  WHEN duplicate_object THEN NULL;
-END $$;
+-- 角色由 docker-init 创建：CREATE ROLE 不能放进迁移事务。
+-- 本文件只做授权和函数，可以和版本登记一起提交或一起回滚。
 
 ALTER ROLE service_role BYPASSRLS;
 GRANT anon, authenticated, service_role TO postgres;

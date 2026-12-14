@@ -173,9 +173,10 @@ services:
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-minicpm-v:latest}
     volumes:
-      - ./fastapi/app:/app
+      # 镜像里包在 /app/app。挂到 /app 会盖掉这层目录，uvicorn 找不到 app.main。
+      - ./fastapi/app:/app/app
     ports:
-      - "8001:8001"
+      - "${FASTAPI_HOST_PORT:-8001}:8001"
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
 
   ollama:
