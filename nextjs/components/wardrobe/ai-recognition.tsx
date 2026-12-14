@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles, SkipForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type {
   AiRecognitionProps,
@@ -15,14 +14,12 @@ import type {
 interface UiState {
   status: AiRecognitionStatus;
   message: string | null;
-  suggestions: AiSuggestions | null;
   material: string | null;
 }
 
 const INITIAL_STATE: UiState = {
   status: "idle",
   message: null,
-  suggestions: null,
   material: null,
 };
 
@@ -67,6 +64,10 @@ export function AiRecognition({
     if (uploadId) {
       emitStatus("idle");
     }
+    return () => {
+      requestSeq.current += 1;
+      activeUploadId.current = null;
+    };
   }, [uploadId, emitStatus]);
 
   const runRecognize = useCallback(async () => {
@@ -77,7 +78,6 @@ export function AiRecognition({
     setState({
       status: "loading",
       message: "正在识别图片…",
-      suggestions: null,
       material: null,
     });
     emitStatus("loading");
@@ -95,7 +95,6 @@ export function AiRecognition({
 
       // 迟到结果：换图、重新识别或跳过后不得覆盖任何状态（含 loading）
       if (seq !== requestSeq.current || activeUploadId.current !== uploadId) {
-        emitStatus("stale", "已忽略过期识别结果");
         return;
       }
 
@@ -111,7 +110,6 @@ export function AiRecognition({
         setState({
           status: "error",
           message,
-          suggestions: null,
           material: null,
         });
         emitStatus("error", message);
@@ -122,8 +120,7 @@ export function AiRecognition({
       const suggestions = toSuggestions(data);
       setState({
         status: "success",
-        message: "识别完成，可采用或改写建议后保存",
-        suggestions,
+        message: "识别完成，可在对应字段查看建议",
         material: suggestions.material,
       });
       emitStatus("success");
@@ -137,7 +134,6 @@ export function AiRecognition({
       setState({
         status: "error",
         message,
-        suggestions: null,
         material: null,
       });
       emitStatus("error", message);
@@ -149,7 +145,6 @@ export function AiRecognition({
     setState({
       status: "skipped",
       message: "已跳过识别，可继续手填并保存",
-      suggestions: null,
       material: null,
     });
     emitStatus("skipped");
@@ -159,67 +154,40 @@ export function AiRecognition({
   const loading = state.status === "loading";
 
   return (
-    <div className={cn("flex flex-col gap-3 rounded-lg border bg-muted/20 p-4", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-medium">AI 辅助识别</h3>
-          <p className="text-xs text-muted-foreground">
-            识别结果为建议值；材质仅展示，正式标签请在保存前自行选择
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+    <div className={cn("rounded-lg bg-secondary p-2 text-secondary-foreground sm:p-3", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h3 className="text-sm font-semibold">AI 辅助识别</h3>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={!canRecognize || loading}
             onClick={runRecognize}
           >
             {loading ? (
-              <Loader2 className="animate-spin" />
+              <Loader2 aria-hidden="true" className="animate-spin" />
             ) : (
-              <Sparkles />
+              <Sparkles aria-hidden="true" />
             )}
-            开始识别
+            {loading ? "识别中…" : "开始识别"}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={disabled || (!uploadId && state.status === "idle")}
-            onClick={skip}
-          >
-            <SkipForward />
-            跳过
-          </Button>
+          {state.status !== "skipped" && state.status !== "success" && (
+            <Button type="button" variant="ghost" disabled={disabled} onClick={skip}>
+              <SkipForward aria-hidden="true" />
+              跳过
+            </Button>
+          )}
         </div>
       </div>
 
-      {!uploadId ? (
-        <p className="text-xs text-muted-foreground">请先上传图片后再识别</p>
-      ) : null}
-
-      {state.message ? (
-        <p
-          className={cn(
-            "text-xs",
-            state.status === "error"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          {state.message}
-        </p>
-      ) : null}
-
-      {state.status === "success" && state.suggestions ? (
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary">颜色：{state.suggestions.color ?? "未识别"}</Badge>
-          <Badge variant="secondary">风格：{state.suggestions.style ?? "未识别"}</Badge>
-          <Badge variant="secondary">季节：{state.suggestions.season ?? "未识别"}</Badge>
-          <Badge variant="outline">材质（只读）：{state.material ?? "未识别"}</Badge>
-        </div>
-      ) : null}
+      <div role="status" className="space-y-1">
+        {state.message && (
+          <p className={cn("pt-1 text-xs", state.status === "error" && "text-destructive")}>
+            {state.message}
+          </p>
+        )}
+        {state.material && <p className="text-xs">材质参考：{state.material}</p>}
+      </div>
     </div>
   );
 }

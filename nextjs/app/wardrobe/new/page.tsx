@@ -1,28 +1,28 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { redirect } from "next/navigation";
+import { buttonVariants } from "@/components/ui/button";
 import { ClothingForm } from "@/components/wardrobe/clothing-form";
 import { getSessionUserId } from "@/lib/clothing/entry-service";
+import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewClothingPage() {
-  const userId = await getSessionUserId();
-  if (!userId) {
-    redirect("/auth/login");
-  }
+export default async function NewClothingPage({ searchParams }: { searchParams: Promise<WardrobeSearch> }) {
+  if (!(await getSessionUserId())) redirect("/auth/login");
+  const location = readWardrobeLocation(await searchParams);
+  const backHref = wardrobeHref("/wardrobe", location);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 p-6">
-      <header className="flex flex-col gap-1">
-        <Link href="/wardrobe" className="text-sm text-muted-foreground hover:underline">
-          ← 返回衣柜
+    <main className="wardrobe-container max-w-5xl space-y-4 pt-3 sm:space-y-5 sm:pt-6">
+      <header>
+        <Link href={backHref} className={buttonVariants({ variant: "ghost", className: "-ml-2.5" })}>
+          <ArrowLeft aria-hidden="true" />
+          返回衣柜
         </Link>
-        <h1 className="text-2xl font-bold">新增衣物</h1>
-        <p className="text-sm text-muted-foreground">
-          上传照片，填写名称并选择分类即可保存；品牌、颜色、风格、季节、标签和备注可选。
-        </p>
+        <h1 className="wardrobe-title mt-1">新增衣物</h1>
       </header>
-      <ClothingForm mode="create" />
+      <ClothingForm mode="create" location={location} cancelHref={backHref} />
     </main>
   );
 }

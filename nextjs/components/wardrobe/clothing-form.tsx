@@ -10,11 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { AiRecognition } from "@/components/wardrobe/ai-recognition";
 import { ImageUpload } from "@/components/wardrobe/image-upload";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,22 +37,18 @@ import {
   classifyCreateResponse,
   type CreateOutcome,
 } from "@/lib/clothing/submission";
+import { wardrobeHref, type WardrobeLocation } from "@/lib/clothing/navigation";
 import { cn } from "@/lib/utils";
 
 const SEASON_OPTIONS = ["春", "夏", "秋", "冬", "春夏", "秋冬", "四季"];
 
-const SUGGESTION_ROWS = [
-  { field: "categoryId", label: "分类" },
-  { field: "color", label: "颜色" },
-  { field: "style", label: "风格" },
-  { field: "season", label: "季节" },
-] as const;
-
-type SuggestionField = (typeof SUGGESTION_ROWS)[number]["field"];
+type SuggestionField = "categoryId" | "color" | "style" | "season";
 
 interface ClothingFormProps {
   mode: "create" | "edit";
   item?: ClothingItemDto;
+  location: WardrobeLocation;
+  cancelHref: string;
 }
 
 interface ApiErrorBody {
@@ -77,7 +73,7 @@ function readError(body: unknown, status: number): ResolvedError {
   return { message: status >= 500 ? "服务暂时不可用，请稍后重试" : "操作失败" };
 }
 
-export function ClothingForm({ mode, item }: ClothingFormProps) {
+export function ClothingForm({ mode, item, location, cancelHref }: ClothingFormProps) {
   const router = useRouter();
   const isCreate = mode === "create";
 
@@ -116,6 +112,8 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
   } | null>(null);
 
   const touched = useRef<Set<string>>(new Set());
+  const moreDetails = useRef<HTMLDetailsElement>(null);
+  const initialCategoryId = isCreate ? location.categoryId : undefined;
 
   useEffect(() => {
     let cancelled = false;
@@ -136,7 +134,11 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         const categoryBody = (await categoryResponse.json()) as { items: CategorySummary[] };
         const tagBody = (await tagResponse.json()) as { items: TagSummary[] };
         if (cancelled) return;
-        setCategories(categoryBody.items ?? []);
+        const options = categoryBody.items ?? [];
+        setCategories(options);
+        if (initialCategoryId && options.some((category) => category.id === initialCategoryId)) {
+          setCategoryId((current) => touched.current.has("categoryId") ? current : current || initialCategoryId);
+        }
         setTags(tagBody.items ?? []);
       } catch (error) {
         if (cancelled) return;
@@ -150,7 +152,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [initialCategoryId, router]);
 
   // 换图后旧建议与 AI 来源失效，避免应用到新图片。
   useEffect(() => {
@@ -204,7 +206,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
 
   const handleRecognitionStatus = useCallback((status: AiRecognitionStatus) => {
     // 新的识别过程或主动跳过后，旧建议不再可用。
-    if (status === "loading" || status === "skipped" || status === "stale") {
+    if (status === "loading" || status === "skipped") {
       setSuggestions(null);
     }
   }, []);
@@ -359,7 +361,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     if (outcome === "saved" && recordId) {
       setAuthExpired(false);
       toast.success("衣物已保存");
-      router.push(`/wardrobe/${recordId}`);
+      router.push(wardrobeHref(`/wardrobe/${recordId}`, location));
       router.refresh();
       return "saved";
     }
@@ -432,7 +434,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
 
       const saved = body as ClothingResponse;
       toast.success("修改已保存");
-      router.push(`/wardrobe/${saved.id}`);
+      router.push(wardrobeHref(`/wardrobe/${saved.id}`, location));
       router.refresh();
     } catch {
       setFormError("网络异常，未确认修改是否保存；请再次点击保存重试。");
@@ -453,7 +455,9 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     const errors = validate();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setFormError("请先处理标出的字段");
+      setFormError(null);
+      const field = errors.name ? "name" : errors.categoryId ? "category" : null;
+      if (field) requestAnimationFrame(() => document.getElementById(`clothing-${field}`)?.focus());
       return;
     }
 
@@ -489,362 +493,312 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     setSaving(false);
   }
 
-  const saveDisabled = saving || !uploadReady || optionsLoading;
+  const saveDisabled = saving || !uploadReady || optionsLoading || optionsError !== null;
   const interactionLocked = saving || Boolean(unknownSave);
 
-  const shouldShowSuggestions =
-    isCreate && suggestions !== null && suggestions.uploadId === uploadId;
+  const hasMoreSuggestions = (["color", "style", "season"] as const).some(
+    (field) => canAdoptField(field) && suggestionValue(field) !== currentSuggestionValue(field).trim()
+  );
 
-  return (
-    <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <Card>
-          <CardHeader>
-            <CardTitle>衣物图片</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {isCreate ? (
-              <ImageUpload
-                disabled={interactionLocked}
-                previewUrl={previewUrl}
-                onUploaded={({ uploadId: nextUploadId, previewUrl: nextPreviewUrl }) => {
-                  setUploadId(nextUploadId);
-                  setPreviewUrl(nextPreviewUrl);
-                  setUploadReady(true);
-                  clearFieldError("uploadId");
-                }}
-                onReset={() => {
-                  setUploadId(null);
-                  setPreviewUrl(null);
-                  setUploadReady(false);
-                }}
-                onError={(message) => {
-                  setUploadReady(false);
-                  setFieldErrors((current) => ({ ...current, uploadId: message }));
-                }}
-              />
-            ) : (
-              <div className="flex min-h-40 items-center justify-center overflow-hidden rounded-lg border bg-muted/30">
-                {item?.imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={item.imageUrl}
-                    alt={item.name}
-                    className="max-h-72 w-full object-contain"
-                  />
-                ) : (
-                  <p className="p-6 text-sm text-muted-foreground">该衣物尚未保存图片</p>
-                )}
-              </div>
-            )}
-            {fieldErrors.uploadId ? (
-              <p className="text-sm text-destructive">{fieldErrors.uploadId}</p>
-            ) : null}
-            {!isCreate ? (
-              <p className="text-xs text-muted-foreground">
-                首版编辑不改图；需要换图请在新增时重新上传。
-              </p>
-            ) : null}
+  useEffect(() => {
+    if (moreDetails.current && (
+      fieldErrors.brand || fieldErrors.color || fieldErrors.style || fieldErrors.season || fieldErrors.notes || fieldErrors.tagIds
+    )) {
+      moreDetails.current.open = true;
+    }
+  }, [fieldErrors]);
 
-            {isCreate ? (
-              <AiRecognition
-                uploadId={uploadId}
-                disabled={interactionLocked}
-                onSuggest={handleSuggest}
-                onStatusChange={handleRecognitionStatus}
-              />
-            ) : null}
-
-            {shouldShowSuggestions ? (
-              <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
-                <div>
-                  <p className="text-sm font-medium">可采用的识别建议</p>
-                  <p className="text-xs text-muted-foreground">
-                    自动回填只补空字段；点击「采用」只覆盖对应字段（可覆盖已手填内容）。
-                  </p>
-                </div>
-                <ul className="flex flex-col gap-1.5">
-                  {SUGGESTION_ROWS.map(({ field, label }) => {
-                    const value = suggestionValue(field);
-                    const display =
-                      field === "categoryId"
-                        ? value
-                          ? categories.find((category) => category.id === value)?.name ??
-                            "不可用分类"
-                          : null
-                        : value;
-                    const current = currentSuggestionValue(field).trim();
-                    const adopted = Boolean(value) && current === value;
-                    const adoptable = canAdoptField(field);
-                    return (
-                      <li key={field} className="flex items-center justify-between gap-2 text-sm">
-                        <span className="w-12 shrink-0 text-muted-foreground">{label}</span>
-                        <span className="flex-1 truncate">{display ?? "未识别"}</span>
-                        {value ? (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={!adoptable || interactionLocked || adopted}
-                            title={
-                              adoptable
-                                ? "采用该建议并覆盖该字段"
-                                : "该分类不在当前可选项中"
-                            }
-                            onClick={() => adoptSuggestion(field)}
-                          >
-                            {adopted ? "已采用" : "采用"}
-                          </Button>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                  <li className="flex items-center justify-between gap-2 text-sm">
-                    <span className="w-12 shrink-0 text-muted-foreground">材质</span>
-                    <span className="flex-1 truncate">
-                      {suggestions?.values.material ?? "未识别"}
-                    </span>
-                    <span className="text-xs text-muted-foreground">只读</span>
-                  </li>
-                </ul>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>衣物信息</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <Field label="名称" required error={fieldErrors.name} htmlFor="clothing-name">
-              <Input
-                id="clothing-name"
-                value={name}
-                maxLength={200}
-                placeholder="例如：黑色外套"
-                aria-invalid={Boolean(fieldErrors.name)}
-                onChange={(event) => {
-                  markTouched("name");
-                  clearFieldError("name");
-                  setName(event.target.value);
-                }}
-              />
-            </Field>
-
-            <Field label="分类" required error={fieldErrors.categoryId} htmlFor="clothing-category">
-              <select
-                id="clothing-category"
-                value={categoryId}
-                disabled={optionsLoading || optionsError !== null}
-                aria-invalid={Boolean(fieldErrors.categoryId)}
-                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
-                onChange={(event) => {
-                  markTouched("categoryId");
-                  clearFieldError("categoryId");
-                  setCategoryId(event.target.value);
-                }}
-              >
-                <option value="">请选择分类</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                    {category.isDefault ? "" : "（我的）"}
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="品牌" error={fieldErrors.brand} htmlFor="clothing-brand">
-                <Input
-                  id="clothing-brand"
-                  value={brand}
-                  maxLength={100}
-                  onChange={(event) => {
-                    markTouched("brand");
-                    clearFieldError("brand");
-                    setBrand(event.target.value);
-                  }}
-                />
-              </Field>
-              <Field label="颜色" error={fieldErrors.color} htmlFor="clothing-color">
-                <Input
-                  id="clothing-color"
-                  value={color}
-                  maxLength={50}
-                  onChange={(event) => {
-                    markTouched("color");
-                    clearFieldError("color");
-                    setColor(event.target.value);
-                  }}
-                />
-              </Field>
-              <Field label="风格" error={fieldErrors.style} htmlFor="clothing-style">
-                <Input
-                  id="clothing-style"
-                  value={style}
-                  maxLength={50}
-                  list="clothing-style-options"
-                  onChange={(event) => {
-                    markTouched("style");
-                    clearFieldError("style");
-                    setStyle(event.target.value);
-                  }}
-                />
-                <datalist id="clothing-style-options">
-                  <option value="商务" />
-                  <option value="休闲" />
-                  <option value="运动" />
-                  <option value="极简" />
-                  <option value="工装" />
-                  <option value="优雅" />
-                </datalist>
-              </Field>
-              <Field label="季节" error={fieldErrors.season} htmlFor="clothing-season">
-                <Input
-                  id="clothing-season"
-                  value={season}
-                  maxLength={20}
-                  list="clothing-season-options"
-                  onChange={(event) => {
-                    markTouched("season");
-                    clearFieldError("season");
-                    setSeason(event.target.value);
-                  }}
-                />
-                <datalist id="clothing-season-options">
-                  {SEASON_OPTIONS.map((option) => (
-                    <option key={option} value={option} />
-                  ))}
-                </datalist>
-              </Field>
-            </div>
-
-            <Field label="备注" error={fieldErrors.notes} htmlFor="clothing-notes">
-              <Textarea
-                id="clothing-notes"
-                value={notes}
-                rows={3}
-                placeholder="穿着场景、搭配想法等"
-                onChange={(event) => {
-                  markTouched("notes");
-                  clearFieldError("notes");
-                  setNotes(event.target.value);
-                }}
-              />
-            </Field>
-
-            <div className="flex flex-col gap-3">
-              <div>
-                <p className="text-sm font-medium">标签</p>
-                <p className="text-xs text-muted-foreground">
-                  只保存你主动选择的标签；AI 建议的风格不会自动成为标签。
-                </p>
-              </div>
-              {optionsLoading ? (
-                <p className="text-sm text-muted-foreground">标签加载中…</p>
-              ) : groupedTags.length === 0 ? (
-                <p className="text-sm text-muted-foreground">暂无可用标签，可直接保存。</p>
-              ) : (
-                groupedTags.map(([group, list]) => (
-                  <div key={group} className="flex flex-col gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">{group}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {list.map((tag) => {
-                        const selected = selectedTagIds.includes(tag.id);
-                        return (
-                          <label
-                            key={tag.id}
-                            className={cn(
-                              "flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
-                              selected
-                                ? "border-primary bg-primary/10 text-foreground"
-                                : "border-border text-muted-foreground hover:bg-muted"
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              className="sr-only"
-                              checked={selected}
-                              onChange={() => toggleTag(tag.id)}
-                            />
-                            {tag.name}
-                            {tag.isSystem ? "" : " · 我的"}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))
-              )}
-              {fieldErrors.tagIds ? (
-                <p className="text-sm text-destructive">{fieldErrors.tagIds}</p>
-              ) : null}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {optionsError ? (
-        <p className="text-sm text-destructive">
-          {optionsError}，请刷新页面后重试。
-        </p>
-      ) : null}
-
-      {unknownSave ? (
-        <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
-          上次保存的结果未知。请先点击「重试上次保存」，客户端会用原始请求标识和原始内容确认结果；
-          确认前不会创建新记录。
-          {authExpired ? (
-            <>
-              {" "}
-              登录状态已失效，可先
-              <a
-                href="/auth/login"
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2"
-              >
-                在新标签页登录
-              </a>
-              ，再回到本页重试。
-            </>
-          ) : null}
-        </div>
-      ) : null}
-
-      {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
-
-      <div className="flex flex-wrap items-center gap-3">
-        {unknownSave ? (
-          <Button
-            type="button"
-            size="lg"
-            disabled={saving}
-            onClick={() => void retryUnknownSave()}
-          >
-            {saving ? "确认中…" : "重试上次保存"}
-          </Button>
-        ) : (
-          <Button type="submit" disabled={saveDisabled} size="lg">
-            {saving ? "保存中…" : isCreate ? "保存衣物" : "保存修改"}
-          </Button>
-        )}
+  function renderSuggestion(field: SuggestionField) {
+    const value = suggestionValue(field);
+    if (!value || !canAdoptField(field)) return null;
+    const display = field === "categoryId"
+      ? categories.find((category) => category.id === value)?.name
+      : value;
+    const matches = value === currentSuggestionValue(field).trim();
+    if (matches) {
+      return <span className="text-xs text-muted-foreground">与 AI 建议一致</span>;
+    }
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 rounded-md bg-secondary px-2 text-xs text-secondary-foreground">
+        <span className="min-w-0 flex-1 break-all">AI 建议：{display}</span>
         <Button
           type="button"
-          variant="outline"
-          size="lg"
-          onClick={() => router.back()}
-          disabled={saving}
+          variant="ghost"
+          className="min-h-11 px-2 text-xs"
+          disabled={interactionLocked}
+          onClick={() => adoptSuggestion(field)}
         >
-          取消
+          采用
         </Button>
-        {isCreate && !uploadReady && !unknownSave ? (
-          <span className="text-sm text-muted-foreground">
-            上传成功后即可保存
-          </span>
-        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <form className="with-mobile-action space-y-4 sm:space-y-6" onSubmit={handleSubmit} noValidate>
+      <div className="grid items-start gap-3 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-5">
+        <section className="min-w-0 rounded-xl border bg-card p-3 sm:p-4">
+          <h2 className="mb-2 text-sm font-semibold">衣物照片</h2>
+          {isCreate ? (
+            <ImageUpload
+              disabled={interactionLocked}
+              previewUrl={previewUrl}
+              onUploaded={({ uploadId: nextUploadId, previewUrl: nextPreviewUrl }) => {
+                setUploadId(nextUploadId);
+                setPreviewUrl(nextPreviewUrl);
+                setUploadReady(true);
+                clearFieldError("uploadId");
+              }}
+              onReset={() => {
+                setUploadId(null);
+                setPreviewUrl(null);
+                setUploadReady(false);
+                clearFieldError("uploadId");
+              }}
+            />
+          ) : (
+            <div className="flex min-h-20 items-center justify-center overflow-hidden rounded-lg bg-muted">
+              {item?.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={item.imageUrl} alt={item.name} className="max-h-28 w-full object-contain md:max-h-72" />
+              ) : (
+                <p className="p-3 text-sm text-muted-foreground">暂无照片</p>
+              )}
+            </div>
+          )}
+          {fieldErrors.uploadId && <p className="mt-2 text-sm text-destructive">{fieldErrors.uploadId}</p>}
+          {isCreate && uploadReady && uploadId && (
+            <AiRecognition
+              key={uploadId}
+              uploadId={uploadId}
+              disabled={interactionLocked}
+              className="mt-2"
+              onSuggest={handleSuggest}
+              onStatusChange={handleRecognitionStatus}
+            />
+          )}
+        </section>
+
+        <fieldset disabled={interactionLocked} className="min-w-0 space-y-3 rounded-xl border bg-card p-3 sm:space-y-4 sm:p-5">
+          <Field label="名称" required error={fieldErrors.name} htmlFor="clothing-name">
+            <Input
+              id="clothing-name"
+              value={name}
+              maxLength={200}
+              placeholder="例如：黑色外套"
+              aria-required="true"
+              aria-invalid={Boolean(fieldErrors.name)}
+              onChange={(event) => {
+                markTouched("name");
+                clearFieldError("name");
+                setName(event.target.value);
+              }}
+            />
+          </Field>
+
+          <Field label="分类" required error={fieldErrors.categoryId} htmlFor="clothing-category">
+            <select
+              id="clothing-category"
+              value={categoryId}
+              disabled={optionsLoading || optionsError !== null}
+              aria-required="true"
+              aria-invalid={Boolean(fieldErrors.categoryId)}
+              className="h-11 w-full rounded-lg border border-input bg-card px-3 text-base focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50"
+              onChange={(event) => {
+                markTouched("categoryId");
+                clearFieldError("categoryId");
+                setCategoryId(event.target.value);
+              }}
+            >
+              <option value="">请选择分类</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                  {category.isDefault ? "" : "（我的）"}
+                </option>
+              ))}
+            </select>
+            {renderSuggestion("categoryId")}
+          </Field>
+
+          <details ref={moreDetails} className="group border-t pt-1">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-semibold text-primary [&::-webkit-details-marker]:hidden">
+              更多信息
+              {hasMoreSuggestions && <span className="text-xs font-normal text-muted-foreground">有 AI 建议</span>}
+              <ChevronDown aria-hidden="true" className="ml-auto size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+            </summary>
+            <div className="space-y-4 pb-1 pt-2">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="品牌" error={fieldErrors.brand} htmlFor="clothing-brand">
+                  <Input
+                    id="clothing-brand"
+                    value={brand}
+                    maxLength={100}
+                    onChange={(event) => {
+                      markTouched("brand");
+                      clearFieldError("brand");
+                      setBrand(event.target.value);
+                    }}
+                  />
+                </Field>
+                <Field label="颜色" error={fieldErrors.color} htmlFor="clothing-color">
+                  <Input
+                    id="clothing-color"
+                    value={color}
+                    maxLength={50}
+                    onChange={(event) => {
+                      markTouched("color");
+                      clearFieldError("color");
+                      setColor(event.target.value);
+                    }}
+                  />
+                  {renderSuggestion("color")}
+                </Field>
+                <Field label="风格" error={fieldErrors.style} htmlFor="clothing-style">
+                  <Input
+                    id="clothing-style"
+                    value={style}
+                    maxLength={50}
+                    list="clothing-style-options"
+                    onChange={(event) => {
+                      markTouched("style");
+                      clearFieldError("style");
+                      setStyle(event.target.value);
+                    }}
+                  />
+                  <datalist id="clothing-style-options">
+                    <option value="商务" />
+                    <option value="休闲" />
+                    <option value="运动" />
+                    <option value="极简" />
+                    <option value="工装" />
+                    <option value="优雅" />
+                  </datalist>
+                  {renderSuggestion("style")}
+                </Field>
+                <Field label="季节" error={fieldErrors.season} htmlFor="clothing-season">
+                  <Input
+                    id="clothing-season"
+                    value={season}
+                    maxLength={20}
+                    list="clothing-season-options"
+                    onChange={(event) => {
+                      markTouched("season");
+                      clearFieldError("season");
+                      setSeason(event.target.value);
+                    }}
+                  />
+                  <datalist id="clothing-season-options">
+                    {SEASON_OPTIONS.map((option) => (
+                      <option key={option} value={option} />
+                    ))}
+                  </datalist>
+                  {renderSuggestion("season")}
+                </Field>
+              </div>
+
+              <Field label="备注" error={fieldErrors.notes} htmlFor="clothing-notes">
+                <Textarea
+                  id="clothing-notes"
+                  value={notes}
+                  rows={3}
+                  placeholder="穿着场景、搭配想法等"
+                  onChange={(event) => {
+                    markTouched("notes");
+                    clearFieldError("notes");
+                    setNotes(event.target.value);
+                  }}
+                />
+              </Field>
+
+              <div className="flex flex-col gap-3">
+                <p className="text-sm font-medium">标签</p>
+                {optionsLoading ? (
+                  <p className="text-sm text-muted-foreground">标签加载中…</p>
+                ) : groupedTags.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">暂无可用标签，可直接保存。</p>
+                ) : (
+                  groupedTags.map(([group, list]) => (
+                    <div key={group} className="flex flex-col gap-2">
+                      <p className="text-xs font-medium text-muted-foreground">{group}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {list.map((tag) => {
+                          const selected = selectedTagIds.includes(tag.id);
+                          return (
+                            <label
+                              key={tag.id}
+                              className={cn(
+                                "flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-ring",
+                                selected
+                                  ? "border-primary bg-primary/10 text-foreground"
+                                  : "border-border text-muted-foreground hover:bg-muted"
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                className="sr-only"
+                                checked={selected}
+                                onChange={() => toggleTag(tag.id)}
+                              />
+                              {tag.name}
+                              {tag.isSystem ? "" : " · 我的"}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+                {fieldErrors.tagIds ? (
+                  <p className="text-sm text-destructive">{fieldErrors.tagIds}</p>
+                ) : null}
+              </div>
+            </div>
+          </details>
+        </fieldset>
+      </div>
+
+      <div className="mobile-action-bar md:static md:rounded-xl md:border md:bg-card md:p-4">
+        {unknownSave && (
+          <div role="status" className="mb-2 text-xs text-muted-foreground sm:text-sm">
+            {authExpired ? "上次保存结果待确认。" : formError || "上次保存结果待确认。"}
+            {authExpired && (
+              <>
+                <a href="/auth/login" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+                  在新标签页登录
+                </a>
+                后回到本页重试。
+              </>
+            )}
+          </div>
+        )}
+        {!unknownSave && (formError || optionsError) && (
+          <p role="alert" className="mb-2 break-words text-sm text-destructive">
+            {formError || `${optionsError}，请刷新页面后重试。`}
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          {unknownSave ? (
+            <Button
+              type="button"
+              size="lg"
+              className="w-full md:w-auto"
+              disabled={saving}
+              onClick={() => void retryUnknownSave()}
+            >
+              {saving ? "确认中…" : "重试上次保存"}
+            </Button>
+          ) : (
+            <>
+              <Button type="submit" disabled={saveDisabled} size="lg" className="flex-1 md:flex-none">
+                {saving ? "保存中…" : isCreate ? "保存衣物" : "保存修改"}
+              </Button>
+              <Button type="button" variant="ghost" size="lg" onClick={() => router.push(cancelHref)} className="hidden md:inline-flex" disabled={saving}>
+                取消
+              </Button>
+            </>
+          )}
+        </div>
       </div>
     </form>
   );
@@ -860,13 +814,13 @@ interface FieldProps {
 
 function Field({ label, htmlFor, error, required, children }: FieldProps) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 scroll-mb-28 flex-col gap-1.5">
       <Label htmlFor={htmlFor}>
         {label}
         {required ? <span className="text-destructive">*</span> : null}
       </Label>
       {children}
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }

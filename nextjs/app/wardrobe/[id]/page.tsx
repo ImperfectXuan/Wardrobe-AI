@@ -1,119 +1,107 @@
 import Link from "next/link";
+import { ArrowLeft, ImageIcon, Pencil } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
-import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { isUuid } from "@/lib/clothing/entries";
 import { getClothing, getSessionUserId } from "@/lib/clothing/entry-service";
+import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
-interface DetailPageProps {
+export default async function ClothingDetailPage({
+  params,
+  searchParams,
+}: {
   params: Promise<{ id: string }>;
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
-const editLinkClass =
-  "inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80";
-const backLinkClass =
-  "inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted";
-
-export default async function ClothingDetailPage({ params }: DetailPageProps) {
+  searchParams: Promise<WardrobeSearch>;
+}) {
   const userId = await getSessionUserId();
-  if (!userId) {
-    redirect("/auth/login");
-  }
+  if (!userId) redirect("/auth/login");
 
   const { id } = await params;
   const item = isUuid(id) ? await getClothing(userId, id) : null;
-  if (!item) {
-    notFound();
-  }
+  if (!item) notFound();
 
-  const details: Array<{ label: string; value: string | null }> = [
+  const location = readWardrobeLocation(await searchParams);
+  const details = [
     { label: "品牌", value: item.brand },
     { label: "颜色", value: item.color },
     { label: "风格", value: item.style },
     { label: "季节", value: item.season },
-    { label: "备注", value: item.notes },
-  ];
+  ].filter(({ value }) => value?.trim());
+
+  const savedAt = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" }).format(
+    new Date(item.createdAt)
+  );
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-6 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <Link href="/wardrobe" className="text-sm text-muted-foreground hover:underline">
-          ← 返回衣柜
-        </Link>
-        <div className="flex items-center gap-2">
-          <Link href={`/wardrobe/${item.id}/edit`} className={editLinkClass}>
-            编辑
-          </Link>
-          <Link href="/wardrobe" className={backLinkClass}>
-            完成
-          </Link>
-        </div>
-      </header>
+    <main className="wardrobe-container max-w-5xl space-y-4 py-5 sm:space-y-6 sm:py-8">
+      <Link
+        href={wardrobeHref("/wardrobe", location, item.id)}
+        className={buttonVariants({ variant: "ghost", className: "-ml-2.5" })}
+      >
+        <ArrowLeft aria-hidden="true" />
+        返回衣柜
+      </Link>
 
-      <article className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="flex min-h-56 items-center justify-center overflow-hidden rounded-xl border bg-muted/30">
+      <article className="grid gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:gap-10">
+        <div className="relative grid aspect-[4/5] max-h-[34rem] place-items-center overflow-hidden rounded-xl border bg-muted">
           {item.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={item.imageUrl}
-              alt={item.name}
-              className="max-h-[26rem] w-full object-contain"
-            />
+            <img src={item.imageUrl} alt={item.name} className="absolute inset-0 h-full w-full object-contain" />
           ) : (
-            <p className="p-6 text-sm text-muted-foreground">该衣物尚未保存图片</p>
+            <div className="grid justify-items-center gap-2 text-sm text-muted-foreground">
+              <ImageIcon aria-hidden="true" className="size-7" />
+              暂无照片
+            </div>
           )}
         </div>
 
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-bold">{item.name}</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge>{item.category.name}</Badge>
-              {item.category.isDefault ? (
-                <span className="text-xs text-muted-foreground">默认分类</span>
-              ) : (
-                <span className="text-xs text-muted-foreground">我的分类</span>
-              )}
+        <div className="min-w-0 space-y-5 md:py-5">
+          <header className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="inline-block max-w-full break-all rounded-md bg-secondary px-2.5 py-1 text-xs font-semibold text-secondary-foreground">
+                {item.category.name}
+              </span>
+              <h1 className="wardrobe-title mt-3 break-all">{item.name}</h1>
             </div>
-          </div>
+            <Link
+              href={wardrobeHref(`/wardrobe/${item.id}/edit`, location)}
+              className={buttonVariants()}
+            >
+              <Pencil aria-hidden="true" />
+              编辑
+            </Link>
+          </header>
 
-          <dl className="grid grid-cols-1 gap-3 rounded-xl border p-4 sm:grid-cols-2">
-            {details.map((detail) => (
-              <div key={detail.label} className="flex flex-col gap-0.5">
-                <dt className="text-xs text-muted-foreground">{detail.label}</dt>
-                <dd className="text-sm">{detail.value?.trim() ? detail.value : "未填写"}</dd>
-              </div>
-            ))}
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-xs text-muted-foreground">保存时间</dt>
-              <dd className="text-sm">{formatDateTime(item.createdAt)}</dd>
+          {details.length > 0 && (
+            <dl className="grid grid-cols-2 gap-x-5 gap-y-4 border-t pt-4">
+              {details.map(({ label, value }) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-0.5 break-all text-sm font-medium">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
+          {item.tags.length > 0 && (
+            <ul aria-label="标签" className="flex flex-wrap gap-2">
+              {item.tags.map((tag) => (
+                <li key={tag.id} className="max-w-full break-all rounded-full border bg-card px-2.5 py-1 text-xs">
+                  {tag.name}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {item.notes?.trim() && (
+            <div className="rounded-lg border bg-card p-4">
+              <h2 className="mb-1.5 text-xs text-muted-foreground">备注</h2>
+              <p className="whitespace-pre-wrap break-all text-sm">{item.notes}</p>
             </div>
-          </dl>
-
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-muted-foreground">标签</p>
-            {item.tags.length === 0 ? (
-              <p className="text-sm text-muted-foreground">未选择标签</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {item.tags.map((tag) => (
-                  <Badge key={tag.id} variant="outline">
-                    {tag.name}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
+          <p className="text-xs text-muted-foreground">保存于 {savedAt}</p>
         </div>
       </article>
     </main>

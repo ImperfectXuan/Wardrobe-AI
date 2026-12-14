@@ -1,42 +1,41 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
+import { buttonVariants } from "@/components/ui/button";
 import { ClothingForm } from "@/components/wardrobe/clothing-form";
 import { isUuid } from "@/lib/clothing/entries";
 import { getClothing, getSessionUserId } from "@/lib/clothing/entry-service";
+import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
-interface EditPageProps {
+export default async function EditClothingPage({
+  params,
+  searchParams,
+}: {
   params: Promise<{ id: string }>;
-}
-
-export default async function EditClothingPage({ params }: EditPageProps) {
+  searchParams: Promise<WardrobeSearch>;
+}) {
   const userId = await getSessionUserId();
-  if (!userId) {
-    redirect("/auth/login");
-  }
+  if (!userId) redirect("/auth/login");
 
   const { id } = await params;
   const item = isUuid(id) ? await getClothing(userId, id) : null;
-  if (!item) {
-    notFound();
-  }
+  if (!item) notFound();
+
+  const location = readWardrobeLocation(await searchParams);
+  const backHref = wardrobeHref(`/wardrobe/${item.id}`, location);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 p-6">
-      <header className="flex flex-col gap-1">
-        <Link
-          href={`/wardrobe/${item.id}`}
-          className="text-sm text-muted-foreground hover:underline"
-        >
-          ← 返回详情
+    <main className="wardrobe-container max-w-5xl space-y-4 pt-3 sm:space-y-5 sm:pt-6">
+      <header>
+        <Link href={backHref} className={buttonVariants({ variant: "ghost", className: "-ml-2.5" })}>
+          <ArrowLeft aria-hidden="true" />
+          返回详情
         </Link>
-        <h1 className="text-2xl font-bold">编辑衣物</h1>
-        <p className="text-sm text-muted-foreground">
-          修改名称、分类、文字信息和标签；保存后按新分类筛选即可找回。
-        </p>
+        <h1 className="wardrobe-title mt-1">编辑衣物</h1>
       </header>
-      <ClothingForm mode="edit" item={item} />
+      <ClothingForm mode="edit" item={item} location={location} cancelHref={backHref} />
     </main>
   );
 }

@@ -1,88 +1,98 @@
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --border: oklch(0.922 0 0);
-    --radius: 0.625rem;
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --background: 210 24% 96%;
+    --foreground: 206 38% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: 206 38% 15%;
+    --primary: 206 45% 29%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 206 42% 91%;
+    --secondary-foreground: 206 45% 23%;
+    --muted: 207 32% 93%;
+    --muted-foreground: 205 19% 35%;
+    --accent: 206 42% 91%;
+    --accent-foreground: 206 45% 23%;
+    --border: 206 25% 84%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 206 38% 15%;
+    --destructive: 0 61% 41%;
+    --input: 207 20% 73%;
+    --ring: 207 43% 40%;
+    --radius: 0.75rem;
   }
-  .theme {
-    --font-heading: var(--font-sans);
-    --font-sans: var(--font-sans);
-  }
+
   .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --background: 208 26% 11%;
+    --foreground: 206 27% 93%;
+    --card: 208 24% 15%;
+    --card-foreground: 206 27% 93%;
+    --primary: 206 54% 74%;
+    --primary-foreground: 206 48% 15%;
+    --secondary: 207 27% 23%;
+    --secondary-foreground: 205 63% 88%;
+    --muted: 207 24% 19%;
+    --muted-foreground: 207 19% 71%;
+    --accent: 207 27% 23%;
+    --accent-foreground: 206 27% 93%;
+    --border: 207 22% 27%;
+    --popover: 208 24% 15%;
+    --popover-foreground: 206 27% 93%;
+    --destructive: 0 74% 70%;
+    --input: 207 20% 35%;
+    --ring: 206 54% 74%;
+    color-scheme: dark;
   }
+
   * {
     @apply border-border;
   }
+
+  html {
+    @apply font-sans;
+  }
+
   body {
     @apply bg-background text-foreground;
   }
-  html {
-    @apply font-sans;
+
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+@layer components {
+  .wardrobe-container {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-8;
+  }
+
+  .wardrobe-title {
+    @apply font-heading text-3xl font-bold leading-tight tracking-tight sm:text-4xl;
+  }
+
+  .category-strip {
+    scrollbar-width: none;
+  }
+
+  .category-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-action-bar {
+    @apply fixed inset-x-0 bottom-0 z-20 border-t bg-card px-4 pt-3;
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  }
+
+  .with-mobile-action {
+    padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 768px) {
+    .with-mobile-action {
+      padding-bottom: 2.5rem;
+    }
   }
 }

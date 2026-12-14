@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CategoryResponse } from "@/lib/categories/http";
 
@@ -121,71 +122,109 @@ export default function CategoriesPage() {
     }
   }
 
+  const defaults = items.filter((item) => item.isDefault);
+  const custom = items.filter((item) => !item.isDefault);
+
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col gap-6 p-6">
-      <h1 className="text-2xl font-bold">分类</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>添加</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="flex gap-2" onSubmit={createCategory}>
-            <Input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="分类名"
-              maxLength={50}
-              aria-label="分类名"
-            />
-            <Button type="submit" disabled={pendingId === "create"}>
-              添加
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-      {loadError ? (
-        <Button type="button" variant="outline" onClick={() => void load()}>
-          重试
-        </Button>
-      ) : null}
-      <ul className="flex flex-col gap-2">
-        {loading ? null : items.map((item) => (
-          <li key={item.id} className="flex items-center gap-2 rounded-lg border p-3">
-            {item.isDefault ? (
-              <>
-                <span className="flex-1">{item.name}</span>
-                <span className="text-sm text-muted-foreground">默认</span>
-              </>
-            ) : (
-              <>
-                <Input
-                  value={drafts[item.id] ?? ""}
-                  aria-label={`${item.name}的名称`}
-                  onChange={(event) =>
-                    setDrafts((current) => ({ ...current, [item.id]: event.target.value }))
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={pendingId === item.id || (drafts[item.id] ?? "") === item.name}
-                  onClick={() => void renameCategory(item.id)}
+    <main className="wardrobe-container max-w-2xl space-y-5 pb-10 pt-3 sm:space-y-6 sm:pt-6">
+      <header>
+        <Link href="/wardrobe" className={buttonVariants({ variant: "ghost", className: "-ml-2.5" })}>
+          <ArrowLeft aria-hidden="true" />
+          返回衣柜
+        </Link>
+        <h1 className="wardrobe-title mt-1">分类管理</h1>
+      </header>
+
+      <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+        <h2 className="text-sm font-semibold">自定义分类</h2>
+        <form className="flex min-w-0 gap-2" onSubmit={createCategory}>
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="新分类名称"
+            maxLength={50}
+            aria-label="新分类名称"
+          />
+          <Button type="submit" disabled={pendingId !== null || !name.trim()}>
+            <Plus aria-hidden="true" />
+            添加
+          </Button>
+        </form>
+
+        {loading && <p role="status" className="text-sm text-muted-foreground">正在加载分类…</p>}
+        {loadError && (
+          <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+            <span>{loadError}</span>
+            <Button type="button" variant="outline" onClick={() => void load()}>重试</Button>
+          </div>
+        )}
+        {!loading && !loadError && custom.length === 0 && (
+          <p className="text-sm text-muted-foreground">还没有自定义分类</p>
+        )}
+        {custom.length > 0 && (
+          <ul className="divide-y border-t">
+            {custom.map((item) => (
+              <li key={item.id} className="flex items-center gap-1.5 py-2">
+                <form
+                  className="flex min-w-0 flex-1 gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void renameCategory(item.id);
+                  }}
                 >
-                  保存
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={pendingId === item.id}
-                  onClick={() => void removeCategory(item.id)}
-                >
-                  删除
-                </Button>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+                  <Input
+                    value={drafts[item.id] ?? ""}
+                    maxLength={50}
+                    aria-label={`${item.name}的名称`}
+                    onChange={(event) =>
+                      setDrafts((current) => ({ ...current, [item.id]: event.target.value }))
+                    }
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={pendingId !== null || !drafts[item.id]?.trim() || drafts[item.id] === item.name}
+                  >
+                    保存
+                  </Button>
+                </form>
+                <details className="relative">
+                  <summary
+                    aria-label={`${item.name}的更多操作`}
+                    className="grid size-11 cursor-pointer list-none place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"
+                  >
+                    <MoreHorizontal aria-hidden="true" className="size-5" />
+                  </summary>
+                  <div className="absolute right-0 top-full z-10 rounded-md border bg-card p-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="text-destructive"
+                      disabled={pendingId !== null}
+                      onClick={() => void removeCategory(item.id)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {defaults.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold">默认分类</h2>
+          <ul className="flex flex-wrap gap-2">
+            {defaults.map((item) => (
+              <li key={item.id} className="rounded-full border bg-card px-3 py-1.5 text-sm text-muted-foreground">
+                {item.name}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

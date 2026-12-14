@@ -1,203 +1,179 @@
 import Link from "next/link";
+import { ArrowLeft, ArrowRight, ImageIcon, Plus, Shirt } from "lucide-react";
 import { redirect } from "next/navigation";
-import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { PAGE_SIZE } from "@/lib/clothing/entries";
 import {
   getSessionUserId,
   listAvailableCategories,
   listClothing,
 } from "@/lib/clothing/entry-service";
+import {
+  readWardrobeLocation,
+  wardrobeHref,
+  type WardrobeSearch,
+} from "@/lib/clothing/navigation";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-interface WardrobePageProps {
-  searchParams: Promise<{ categoryId?: string; page?: string }>;
-}
-
-function parsePage(raw: string | undefined): number {
-  const value = Number(raw ?? "1");
-  if (!Number.isFinite(value) || value < 1) return 1;
-  return Math.floor(value);
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-const primaryLinkClass =
-  "inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80";
-const outlineLinkClass =
-  "inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted";
-
-export default async function WardrobePage({ searchParams }: WardrobePageProps) {
+export default async function WardrobePage({
+  searchParams,
+}: {
+  searchParams: Promise<WardrobeSearch>;
+}) {
   const userId = await getSessionUserId();
-  if (!userId) {
-    redirect("/auth/login");
-  }
+  if (!userId) redirect("/auth/login");
 
-  const params = await searchParams;
-  const categories = await listAvailableCategories(userId);
-  const activeCategoryId = categories.some((category) => category.id === params.categoryId)
-    ? params.categoryId
-    : undefined;
-  const page = parsePage(params.page);
+  const { categoryId, page } = readWardrobeLocation(await searchParams);
 
+  let categoryList;
   let listing;
   try {
-    listing = await listClothing(userId, { categoryId: activeCategoryId, page });
+    categoryList = await listAvailableCategories(userId);
+    listing = await listClothing(userId, {
+      categoryId: categoryList.find((category) => category.id === categoryId)?.id,
+      page,
+    });
   } catch (error) {
     console.error("Wardrobe page failed to load", {
       userId,
       error: error instanceof Error ? error.message : String(error),
     });
     return (
-      <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 p-6">
-        <h1 className="text-2xl font-bold">我的衣柜</h1>
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          衣柜暂时无法加载，请稍后刷新重试。
+      <main className="wardrobe-container py-8">
+        <h1 className="wardrobe-title">我的衣柜</h1>
+        <p role="alert" className="mt-5 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+          衣柜暂时无法加载，请刷新页面重试。
         </p>
       </main>
     );
   }
 
+  const activeCategory = categoryList.find((category) => category.id === categoryId);
+  const location = { categoryId: activeCategory?.id, page };
   const totalPages = Math.max(1, Math.ceil(listing.total / PAGE_SIZE));
-  const filterHref = (categoryId?: string) =>
-    categoryId ? `/wardrobe?categoryId=${categoryId}` : "/wardrobe";
+  const newHref = wardrobeHref("/wardrobe/new", location);
+  const filters = [{ id: undefined, name: "全部" }, ...categoryList];
+
+  if (page > totalPages) {
+    redirect(wardrobeHref("/wardrobe", { ...location, page: totalPages }));
+  }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 p-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    <main className="wardrobe-container with-mobile-action space-y-5 pt-6 sm:space-y-6 sm:pt-10">
+      <header className="flex items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">我的衣柜</h1>
-          <p className="text-sm text-muted-foreground">
-            共 {listing.total} 件衣物
-            {activeCategoryId
-              ? ` · ${categories.find((category) => category.id === activeCategoryId)?.name ?? ""}`
-              : ""}
-          </p>
+          <h1 className="wardrobe-title">我的衣柜</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">共 {listing.total} 件衣物</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/wardrobe/categories" className={outlineLinkClass}>
-            分类管理
-          </Link>
-          <Link href="/wardrobe/new" className={primaryLinkClass}>
-            新增衣物
-          </Link>
-        </div>
+        <Link href={newHref} className={buttonVariants({ className: "hidden md:inline-flex" })}>
+          <Plus aria-hidden="true" />
+          新增衣物
+        </Link>
       </header>
 
-      <nav className="flex flex-wrap gap-2" aria-label="按分类筛选">
-        <Link
-          href={filterHref()}
-          className={
-            activeCategoryId
-              ? "rounded-full border border-border px-3 py-1 text-sm text-muted-foreground hover:bg-muted"
-              : "rounded-full border border-primary bg-primary/10 px-3 py-1 text-sm"
-          }
-        >
-          全部
-        </Link>
-        {categories.map((category) => {
-          const active = category.id === activeCategoryId;
+      <nav
+        className="category-strip -mx-4 flex gap-1 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0"
+        aria-label="按分类筛选"
+      >
+        {filters.map(({ id, name }) => {
+          const active = id === location.categoryId;
           return (
             <Link
-              key={category.id}
-              href={filterHref(category.id)}
-              className={
+              key={id ?? "all"}
+              href={wardrobeHref("/wardrobe", { categoryId: id, page: 1 })}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "inline-flex min-h-11 max-w-[15rem] shrink-0 items-center rounded-full px-4 text-sm",
                 active
-                  ? "rounded-full border border-primary bg-primary/10 px-3 py-1 text-sm"
-                  : "rounded-full border border-border px-3 py-1 text-sm text-muted-foreground hover:bg-muted"
-              }
+                  ? "bg-secondary font-semibold text-secondary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
             >
-              {category.name}
+              <span className="truncate" title={name}>{name}</span>
             </Link>
           );
         })}
       </nav>
 
-      {listing.items.length === 0 ? (
-        <section className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-10 text-center">
-          <p className="text-lg font-medium">这里还没有衣物</p>
-          <p className="text-sm text-muted-foreground">
-            上传一张照片，填写名称和分类，就能在衣柜里按分类找到它。
-          </p>
-          <Link href="/wardrobe/new" className={primaryLinkClass}>
-            录入第一件衣物
-          </Link>
-        </section>
-      ) : (
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {listing.items.map((item) => (
-            <li key={item.id}>
+      {listing.items.length ? (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
+          {listing.items.map((item, index) => (
+            <li id={`clothing-${item.id}`} key={item.id} className="min-w-0 scroll-mt-5">
               <Link
-                href={`/wardrobe/${item.id}`}
-                className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card transition-shadow hover:shadow-md"
+                href={wardrobeHref(`/wardrobe/${item.id}`, location)}
+                className="group flex h-full min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-primary/50"
               >
-                <div className="flex aspect-square items-center justify-center overflow-hidden bg-muted/40">
+                <div className="relative grid aspect-[3/4] place-items-center overflow-hidden bg-muted">
                   {item.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={item.imageUrl}
-                      alt={item.name}
-                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                      alt=""
+                      loading={index < 4 ? "eager" : "lazy"}
+                      decoding="async"
+                      className="absolute inset-0 h-full w-full object-contain"
                     />
                   ) : (
-                    <span className="text-sm text-muted-foreground">暂无图片</span>
+                    <ImageIcon aria-label="暂无图片" role="img" className="size-7 text-muted-foreground" strokeWidth={1.5} />
                   )}
+                  <span
+                    className="absolute bottom-2 left-0 max-w-[calc(100%-0.5rem)] truncate rounded-r-sm border-l-2 border-l-primary bg-card px-2 py-0.5 text-xs font-semibold text-primary"
+                    title={item.category.name}
+                  >
+                    {item.category.name}
+                  </span>
                 </div>
-                <div className="flex flex-1 flex-col gap-1 p-3">
-                  <span className="line-clamp-1 text-sm font-medium">{item.name}</span>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Badge variant="secondary">{item.category.name}</Badge>
-                    {item.tags.slice(0, 2).map((tag) => (
-                      <Badge key={tag.id} variant="outline">
-                        {tag.name}
-                      </Badge>
-                    ))}
-                  </div>
-                  <span className="mt-auto text-xs text-muted-foreground">
-                    {formatDate(item.createdAt)}
+                <div className="flex flex-1 items-start px-3 py-3 sm:px-4">
+                  <span className="line-clamp-2 break-all text-sm font-semibold leading-5 sm:text-base">
+                    {item.name}
                   </span>
                 </div>
               </Link>
             </li>
           ))}
         </ul>
+      ) : (
+        <section className="grid justify-items-center gap-2 rounded-xl border bg-card px-4 py-14 text-center">
+          <Shirt aria-hidden="true" className="mb-2 size-8 text-muted-foreground" strokeWidth={1.5} />
+          <h2 className="text-lg font-semibold">
+            {activeCategory ? "这个分类还没有衣物" : "衣柜里还没有衣物"}
+          </h2>
+          <p className="text-sm text-muted-foreground">上传一张照片，开始整理你的衣柜。</p>
+        </section>
       )}
 
-      {totalPages > 1 ? (
-        <nav className="flex items-center justify-between" aria-label="分页">
+      {totalPages > 1 && (
+        <nav className="grid grid-cols-[1fr_auto_1fr] items-center gap-2" aria-label="分页">
           {page > 1 ? (
             <Link
-              href={`${filterHref(activeCategoryId)}${activeCategoryId ? "&" : "?"}page=${page - 1}`}
-              className={outlineLinkClass}
+              href={wardrobeHref("/wardrobe", { ...location, page: page - 1 })}
+              className={buttonVariants({ variant: "outline", className: "justify-self-start" })}
             >
+              <ArrowLeft aria-hidden="true" />
               上一页
             </Link>
-          ) : (
-            <span />
-          )}
-          <span className="text-sm text-muted-foreground">
-            第 {page} / {totalPages} 页
-          </span>
-          {page < totalPages ? (
+          ) : <span />}
+          <span className="text-sm tabular-nums text-muted-foreground">第 {page} / {totalPages} 页</span>
+          {page < totalPages && (
             <Link
-              href={`${filterHref(activeCategoryId)}${activeCategoryId ? "&" : "?"}page=${page + 1}`}
-              className={outlineLinkClass}
+              href={wardrobeHref("/wardrobe", { ...location, page: page + 1 })}
+              className={buttonVariants({ variant: "outline", className: "justify-self-end" })}
             >
               下一页
+              <ArrowRight aria-hidden="true" />
             </Link>
-          ) : (
-            <span />
           )}
         </nav>
-      ) : null}
+      )}
+
+      <div className="mobile-action-bar md:hidden">
+        <Link href={newHref} className={buttonVariants({ className: "w-full" })}>
+          <Plus aria-hidden="true" />
+          新增衣物
+        </Link>
+      </div>
     </main>
   );
 }
