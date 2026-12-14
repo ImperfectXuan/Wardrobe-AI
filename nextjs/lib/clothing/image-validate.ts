@@ -19,6 +19,7 @@ export type ImageValidationResult =
 
 const MIN_DIMENSION = 1;
 const MAX_DIMENSION = 8192;
+const PNG_END_CHUNK = Buffer.from("0000000049454e44ae426082", "hex");
 /** 资源限制：最大像素数，防止解码炸弹 */
 const MAX_TOTAL_PIXELS = 40_000_000;
 
@@ -82,6 +83,17 @@ export async function validateDecodableImage(
         code: "INVALID_IMAGE",
         message: "图片尺寸超出限制或无法解码",
       },
+    };
+  }
+
+  // libvips 可能在像素数据完整时接受缺失 IEND 的截断 PNG。
+  if (
+    metadata.format === "png" &&
+    !buffer.subarray(-PNG_END_CHUNK.length).equals(PNG_END_CHUNK)
+  ) {
+    return {
+      ok: false,
+      failure: { code: "INVALID_IMAGE", message: "图片无法解码或已损坏" },
     };
   }
 

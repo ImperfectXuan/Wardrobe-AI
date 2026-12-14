@@ -95,6 +95,8 @@ const corruptSamples: Array<[string, Buffer]> = [
   ["corrupt-png", corruptPixelsKeepingHeader(pngBuf, 33)],
   ["corrupt-jpeg", corruptPixelsKeepingHeader(jpegBuf, 20)],
   ["corrupt-webp", corruptPixelsKeepingHeader(webpBuf, 20)],
+  // PNG 像素完整，但最后的 IEND 数据块缺失。
+  ["png-without-iend", Buffer.from(pngBuf.subarray(0, -12))],
   // 半截文件：头在、体不完整
   ["truncated-png", pngBuf.subarray(0, Math.floor(pngBuf.length * 0.6))],
   ["truncated-jpeg", jpegBuf.subarray(0, Math.floor(jpegBuf.length * 0.6))],
