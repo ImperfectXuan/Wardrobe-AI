@@ -5,8 +5,10 @@
 ## 提交记录
 
 - C 线实现（004 + API + 页面 + 表单 + 测试）：`68ee543`
-- B 线（B1 上传 / B2 识别）合入：合并提交 `bd12794`（来源 `0a78bc5`）
-- A 线分类与运行环境：待 A 线提交后合入（联调已在 A 线真实环境完成）
+- C 线交接文档：`6e2cebb`
+- B 线（B1 上传 / B2 识别）合入：合并提交 `bd12794`（来源 `0a78bc5`，含 B 线 B1/B2 提交 `138307b`、`70a4e26`）
+- A 线分类与运行环境合入：合并提交 `e34a093`（来源 `792cca5`、`9df0194`）
+- 合并后复验：`npm run build`、A 线 `npm test`（4/4）、C 线 `verify-clothing-entry`（21/21）、`004_clothing_entry_test.sql` 全部通过
 
 ## 交付范围
 
@@ -138,7 +140,8 @@ npm run build
 3. **（A/B）衣物写入入口**：`004` 撤销 `authenticated` 对 `clothing_items`、`clothing_tags` 的 INSERT/UPDATE/DELETE，必须经 `create_clothing`/`update_clothing` RPC。RPC 依赖 `auth.uid()`，需用 authenticated 会话调用；service role 直调会得到 `CLOTHING_AUTH_REQUIRED`。
 4. **（A）PostgREST 缓存**：在已运行的环境补跑 `003/004` 后必须 `NOTIFY pgrst, 'reload schema';`，否则上传会以 `STORAGE_UNAVAILABLE` 失败（实为表未进入 schema cache）。
 5. **（A/B）`createServiceSupabase` 同步化**：A 线改为同步返回，B 线与 C 线的 `await` 调用保持兼容；C 线统一 `await`，两种签名均可。
-6. **（A）分类 `DELETE` 返回类型**：A 线工作区曾出现 `missingOrReadonly` 返回 `null` 导致 `npm run build` 失败；A 线已通过 `access.ts` 改为始终返回 `Response`，集成时按 A 线最新实现复验构建通过。
+6. **（A）分类 `DELETE` 返回类型**：A 线工作区曾出现 `missingOrReadonly` 返回 `null` 导致 `npm run build` 失败；A 线已在提交 `792cca5` 中通过 `access.ts` 改为始终返回 `Response`，合并后复验构建通过。
+7. **（A/B）`.env.example` 自动合并冲突**：A、B 都补充了 MinIO/AI 变量，Git 自动合并后出现重复的 `CLEANUP_SECRET`、`MODEL`、`MINIO_INTERNAL_ENDPOINT` 等键；已在合并提交中手工去重，保留 A 的启动变量与 B 的 MinIO/AI 变量各一份。
 
 ## 未覆盖场景
 
@@ -146,4 +149,5 @@ npm run build
 - 浏览器逐点击回归未执行；页面以真实会话的 SSR 渲染 + 真实接口调用验证。
 - 分页超过 20 条的数据量、10 MB 边界与格式伪装归 B 线脚本与联调项。
 - 历史 `image_url` 盘点与迁移、MinIO 过期清理定时任务由集成负责人统一上线。
-- 并发场景在 SQL 双会话下已验证；未在浏览器并发点击下复现。
+- 并发场景在 SQL 双会话和真实 API 并发提交（`201` + `200`、同一 ID、单条记录）下已验证；未在浏览器并发点击下复现。
+- 合并 A 线后未重新跑完整的跨账号/回滚用例（这些用例在合并前已通过，`004` 与 C 线代码未变）；分页超过 20 条的数据量未实测。
