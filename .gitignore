@@ -11,3 +11,5 @@ yarn-error.log*
 next-env.d.ts
 .env*.local
 .vercel
+__pycache__/
+*.pyc
