@@ -5,14 +5,13 @@ import {
   MAX_IMAGE_BYTES,
   UploadTakenError,
   createImageUpload,
-  detectImageType,
 } from "@/lib/clothing/uploads";
+import { validateDecodableImage } from "@/lib/clothing/image-validate";
 
 export const runtime = "nodejs";
 
 async function requireUserId(): Promise<
-  | { userId: string }
-  | { response: Response }
+  { userId: string } | { response: Response }
 > {
   const supabase = await createServerSupabase();
   const {
@@ -57,21 +56,15 @@ export async function POST(request: NextRequest) {
     return apiErrorResponse("INVALID_IMAGE", "图片内容为空", "file");
   }
   if (buffer.byteLength > MAX_IMAGE_BYTES) {
-    return apiErrorResponse(
-      "IMAGE_TOO_LARGE",
-      "图片不能超过 10 MB",
-      "file"
-    );
+    return apiErrorResponse("IMAGE_TOO_LARGE", "图片不能超过 10 MB", "file");
   }
 
-  const detected = detectImageType(buffer);
-  if (!detected) {
-    const looksLikeKnownButBroken = buffer.byteLength < 12;
+  // 写存储前用成熟解码器实际解码，拒绝损坏与伪装文件
+  const validated = await validateDecodableImage(buffer);
+  if (!validated.ok) {
     return apiErrorResponse(
-      looksLikeKnownButBroken ? "INVALID_IMAGE" : "UNSUPPORTED_IMAGE_TYPE",
-      looksLikeKnownButBroken
-        ? "图片无法解码或已损坏"
-        : "仅支持 JPG、PNG 或 WebP 图片",
+      validated.failure.code,
+      validated.failure.message,
       "file"
     );
   }
@@ -80,7 +73,7 @@ export async function POST(request: NextRequest) {
     const created = await createImageUpload(
       auth.userId,
       buffer,
-      detected.mediaType
+      validated.image.mediaType
     );
     return Response.json(
       { uploadId: created.uploadId, previewUrl: created.previewUrl },
@@ -91,12 +84,15 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     if (error instanceof UploadTakenError) {
-      return apiErrorResponse("UPLOAD_EXPIRED", "上传已过期，请重新选择图片");
+      return apiErrorResponse("UPLOAD_EXPIRED", "上传已过期，请重新上传图片");
     }
     console.error("Upload failed", {
       userId: auth.userId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return apiErrorResponse("STORAGE_UNAVAILABLE", "图片存储暂不可用，请稍后重试");
+    return apiErrorResponse(
+      "STORAGE_UNAVAILABLE",
+      "图片存储暂不可用，请稍后重试"
+    );
   }
 }

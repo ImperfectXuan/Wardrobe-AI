@@ -36,8 +36,10 @@ function validateFile(file: File): string | null {
 }
 
 /**
- * 单图上传组件。选择新图时会先 onReset，表单应清空 uploadId 并暂时禁用保存。
+ * 单图上传组件。选择新图时会先 onReset，表单应清空 uploadId 并暂时禁用保存
+ * （表单其它输入应由表单自行保留）。
  * 成功后通过 onUploaded 交付 `{ uploadId, previewUrl }`。
+ * 移除或替换失败时清理旧图可见状态。
  */
 export function ImageUpload({
   onUploaded,
@@ -56,8 +58,16 @@ export function ImageUpload({
   const [fileSize, setFileSize] = useState<number | null>(null);
   const [uploadId, setUploadId] = useState<string | null>(null);
   const [serverPreview, setServerPreview] = useState<string | null>(null);
+  // 用户操作后以本地状态为准，避免受控 previewUrl 仍指向旧图
+  const [displayPreview, setDisplayPreview] = useState<string | null>(
+    controlledPreview ?? null
+  );
 
-  const displayPreview = controlledPreview ?? serverPreview ?? localPreview;
+  useEffect(() => {
+    if (phase === "idle" && controlledPreview) {
+      setDisplayPreview(controlledPreview);
+    }
+  }, [controlledPreview, phase]);
 
   useEffect(() => {
     return () => {
@@ -65,16 +75,23 @@ export function ImageUpload({
     };
   }, [localPreview]);
 
+  const clearVisualState = useCallback(() => {
+    if (localPreview) URL.revokeObjectURL(localPreview);
+    setLocalPreview(null);
+    setServerPreview(null);
+    setDisplayPreview(null);
+    setFileName(null);
+    setFileSize(null);
+  }, [localPreview]);
+
   const resetLocal = useCallback(() => {
     onReset?.();
     setUploadId(null);
-    setServerPreview(null);
-    setFileName(null);
-    setFileSize(null);
+    clearVisualState();
     setError(null);
     setPhase("idle");
     if (inputRef.current) inputRef.current.value = "";
-  }, [onReset]);
+  }, [clearVisualState, onReset]);
 
   const handleFileChange = useCallback(
     async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -88,6 +105,8 @@ export function ImageUpload({
 
       const validationError = validateFile(file);
       if (validationError) {
+        // 旧图可见状态一并清理
+        clearVisualState();
         setPhase("error");
         setError(validationError);
         onError?.(validationError);
@@ -98,6 +117,7 @@ export function ImageUpload({
       if (localPreview) URL.revokeObjectURL(localPreview);
       const objectUrl = URL.createObjectURL(file);
       setLocalPreview(objectUrl);
+      setDisplayPreview(objectUrl);
       setFileName(file.name);
       setFileSize(file.size);
       setPhase("uploading");
@@ -116,8 +136,8 @@ export function ImageUpload({
         } | null;
 
         if (!response.ok || !payload?.uploadId || !payload.previewUrl) {
-          const message =
-            payload?.error?.message ?? "上传失败，请稍后重试";
+          const message = payload?.error?.message ?? "上传失败，请稍后重试";
+          clearVisualState();
           setPhase("error");
           setError(message);
           onError?.(message);
@@ -126,19 +146,24 @@ export function ImageUpload({
 
         setUploadId(payload.uploadId);
         setServerPreview(payload.previewUrl);
+        setDisplayPreview(payload.previewUrl);
         setPhase("ready");
-        onUploaded({ uploadId: payload.uploadId, previewUrl: payload.previewUrl });
+        onUploaded({
+          uploadId: payload.uploadId,
+          previewUrl: payload.previewUrl,
+        });
       } catch (uploadError) {
         const message =
           uploadError instanceof Error
             ? uploadError.message
             : "上传失败，请检查网络后重试";
+        clearVisualState();
         setPhase("error");
         setError(message);
         onError?.(message);
       }
     },
-    [localPreview, onError, onReset, onUploaded]
+    [clearVisualState, localPreview, onError, onReset, onUploaded]
   );
 
   const busy = phase === "uploading" || disabled;
