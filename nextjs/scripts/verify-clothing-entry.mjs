@@ -3,12 +3,15 @@
 
 import assert from "node:assert/strict";
 import {
+  parseClothingListFilters,
+  parsePage,
+  parseTagName,
+  toClothingItem,
+  wardrobeHref,
+  parseCreateClothingBody,
+  parseUpdateClothingBody,
   applySuggestions,
   canAdoptSuggestion,
-  parseCreateClothingBody,
-  parsePage,
-  parseUpdateClothingBody,
-  toClothingItem,
 } from "../lib/clothing/entries.ts";
 import {
   buildCreateRequest,
@@ -360,6 +363,62 @@ check("无建议时不可采用", () => {
 check("分类不在当前可选项时不可采用", () => {
   assert.equal(canAdoptSuggestion(CATEGORY_ID, new Set([CATEGORY_ID])), true);
   assert.equal(canAdoptSuggestion(CATEGORY_ID, new Set()), false);
+});
+
+console.log("列表筛选与标签名称");
+
+check("组合筛选保留有效条件并解析分页", () => {
+  const parsed = parseClothingListFilters({
+    categoryId: CATEGORY_ID,
+    q: "  外套  ",
+    brand: "示例",
+    season: "冬",
+    style: "商务",
+    tagId: TAG_A,
+    page: "3",
+  });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.value, {
+    categoryId: CATEGORY_ID,
+    q: "外套",
+    brand: "示例",
+    season: "冬",
+    style: "商务",
+    tagId: TAG_A,
+    page: 3,
+  });
+});
+
+check("非法标签与超长关键字被拒绝", () => {
+  const tag = parseClothingListFilters({ tagId: "not-a-uuid", page: "1" });
+  assert.equal(tag.ok, false);
+  const query = parseClothingListFilters({ q: "名".repeat(201) });
+  assert.equal(query.ok, false);
+  assert.equal(parsePage(undefined), 1);
+});
+
+check("标签名称去空白并限制长度", () => {
+  const parsed = parseTagName("  面试  ");
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(parsed.value, "面试");
+  assert.equal(parseTagName("   ").ok, false);
+  assert.equal(parseTagName("签".repeat(101)).ok, false);
+});
+
+check("筛选链接保留组合条件", () => {
+  assert.equal(
+    wardrobeHref("/wardrobe", {
+      categoryId: CATEGORY_ID,
+      q: "外套",
+      brand: "示例",
+      season: "冬",
+      style: "商务",
+      tagId: TAG_A,
+      page: 2,
+    }),
+    `/wardrobe?categoryId=${CATEGORY_ID}&q=%E5%A4%96%E5%A5%97&brand=%E7%A4%BA%E4%BE%8B&season=%E5%86%AC&style=%E5%95%86%E5%8A%A1&tagId=${TAG_A}&page=2`
+  );
 });
 
 const failed = results.filter((result) => !result.ok);

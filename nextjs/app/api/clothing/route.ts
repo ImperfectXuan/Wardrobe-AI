@@ -10,11 +10,7 @@ import {
   getSessionUserId,
   listClothing,
 } from "@/lib/clothing/entry-service";
-import {
-  isUuid,
-  parseCreateClothingBody,
-  parsePage,
-} from "@/lib/clothing/entries";
+import { parseClothingListFilters, parseCreateClothingBody } from "@/lib/clothing/entries";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,28 +22,33 @@ export async function GET(request: NextRequest) {
   }
 
   const searchParams = request.nextUrl.searchParams;
-  const rawCategoryId = searchParams.get("categoryId") ?? undefined;
-  if (rawCategoryId && !isUuid(rawCategoryId)) {
-    return entryError("VALIDATION_ERROR", "分类标识格式不正确", "categoryId");
+  const parsed = parseClothingListFilters({
+    categoryId: searchParams.get("categoryId") ?? undefined,
+    q: searchParams.get("q") ?? undefined,
+    brand: searchParams.get("brand") ?? undefined,
+    season: searchParams.get("season") ?? undefined,
+    style: searchParams.get("style") ?? undefined,
+    tagId: searchParams.get("tagId") ?? undefined,
+    page: searchParams.get("page") ?? undefined,
+  });
+  if (!parsed.ok) {
+    return entryError("VALIDATION_ERROR", parsed.message, parsed.field);
   }
 
   try {
-    if (rawCategoryId) {
-      const category = await getAccessibleCategory(userId, rawCategoryId);
+    if (parsed.value.categoryId) {
+      const category = await getAccessibleCategory(userId, parsed.value.categoryId);
       if (!category) {
         return entryError("NOT_FOUND", "分类不存在");
       }
     }
 
-    const result = await listClothing(userId, {
-      categoryId: rawCategoryId,
-      page: parsePage(searchParams.get("page") ?? undefined),
-    });
+    const result = await listClothing(userId, parsed.value);
     return entryJson(result, 200);
   } catch (error) {
     console.error("List clothing failed", {
       userId,
-      categoryId: rawCategoryId ?? null,
+      categoryId: parsed.value.categoryId ?? null,
       error: error instanceof Error ? error.message : String(error),
     });
     return entryError("INTERNAL_ERROR", "衣物列表暂时无法加载");

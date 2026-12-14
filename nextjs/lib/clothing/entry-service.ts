@@ -232,7 +232,16 @@ async function hydrateItems(rows: ClothingItemRow[]): Promise<ClothingItemDto[]>
 
 export interface ListClothingOptions {
   categoryId?: string;
+  q?: string;
+  brand?: string;
+  season?: string;
+  style?: string;
+  tagId?: string;
   page: number;
+}
+
+function escapeIlike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 export async function listClothing(
@@ -251,6 +260,32 @@ export async function listClothing(
 
   if (options.categoryId) {
     query = query.eq("category_id", options.categoryId);
+  }
+  if (options.q) {
+    query = query.ilike("name", `%${escapeIlike(options.q)}%`);
+  }
+  if (options.brand) {
+    query = query.eq("brand", options.brand);
+  }
+  if (options.season) {
+    query = query.eq("season", options.season);
+  }
+  if (options.style) {
+    query = query.eq("style", options.style);
+  }
+  if (options.tagId) {
+    const { data: links, error: linkError } = await supabase
+      .from("clothing_tags")
+      .select("clothing_id")
+      .eq("tag_id", options.tagId);
+    if (linkError) {
+      throw new ClothingEntryError(`list clothing tags: ${linkError.message}`);
+    }
+    const ids = ((links ?? []) as Array<{ clothing_id: string }>).map((link) => link.clothing_id);
+    if (ids.length === 0) {
+      return { items: [], page: options.page, pageSize: PAGE_SIZE, total: 0 };
+    }
+    query = query.in("id", ids);
   }
 
   const { data, error, count } = await query
@@ -370,6 +405,19 @@ export async function updateClothing(
     throw new ClothingEntryError("update_clothing: hydrate failed");
   }
   return item;
+}
+
+export async function deleteClothing(userId: string, id: string): Promise<void> {
+  const supabase = await createServerSupabase();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user || userData.user.id !== userId) {
+    throw new ClothingEntryError("CLOTHING_AUTH_REQUIRED");
+  }
+
+  const { error } = await supabase.rpc("delete_clothing", { p_clothing_id: id });
+  if (error) {
+    throw new ClothingEntryError(error.message);
+  }
 }
 
 const GROUP_ORDER = ["风格", "场景", "季节", "自定义"];

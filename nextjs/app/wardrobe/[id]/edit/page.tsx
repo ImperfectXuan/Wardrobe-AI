@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { ClothingForm } from "@/components/wardrobe/clothing-form";
 import { isUuid } from "@/lib/clothing/entries";
 import { getClothing, getSessionUserId } from "@/lib/clothing/entry-service";
-import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
+import { fallbackWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,7 @@ export default async function EditClothingPage({
   const item = isUuid(id) ? await getClothing(userId, id) : null;
   if (!item) notFound();
 
-  const location = readWardrobeLocation(await searchParams);
+  const location = fallbackWardrobeLocation(await searchParams);
   const backHref = wardrobeHref(`/wardrobe/${item.id}`, location);
 
   return (

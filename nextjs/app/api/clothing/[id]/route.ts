@@ -5,6 +5,7 @@ import {
   mapClothingDatabaseError,
 } from "@/lib/clothing/entry-http";
 import {
+  deleteClothing,
   getClothing,
   getSessionUserId,
   updateClothing,
@@ -85,5 +86,37 @@ export async function PATCH(
       error: error instanceof Error ? error.message : String(error),
     });
     return entryError("INTERNAL_ERROR", "保存修改失败，请稍后重试");
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const userId = await getSessionUserId();
+  if (!userId) {
+    return entryError("AUTH_REQUIRED", "请先登录");
+  }
+
+  const { id } = await context.params;
+  if (!isUuid(id)) {
+    return entryError("NOT_FOUND", "衣物不存在");
+  }
+
+  try {
+    await deleteClothing(userId, id);
+    return entryJson({ deleted: true }, 200);
+  } catch (error) {
+    const mapped =
+      error instanceof Error ? mapClothingDatabaseError(error.message) : null;
+    if (mapped) {
+      return entryError(mapped.code, mapped.message, mapped.field);
+    }
+    console.error("Delete clothing failed", {
+      userId,
+      clothingId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return entryError("INTERNAL_ERROR", "删除失败，请稍后重试");
   }
 }

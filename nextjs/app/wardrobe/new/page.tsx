@@ -4,13 +4,13 @@ import { redirect } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { ClothingForm } from "@/components/wardrobe/clothing-form";
 import { getSessionUserId } from "@/lib/clothing/entry-service";
-import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
+import { fallbackWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function NewClothingPage({ searchParams }: { searchParams: Promise<WardrobeSearch> }) {
   if (!(await getSessionUserId())) redirect("/auth/login");
-  const location = readWardrobeLocation(await searchParams);
+  const location = fallbackWardrobeLocation(await searchParams);
   const backHref = wardrobeHref("/wardrobe", location);
 
   return (

@@ -2,9 +2,10 @@ import Link from "next/link";
 import { ArrowLeft, ImageIcon, Pencil } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
+import { DeleteClothingButton } from "@/components/wardrobe/delete-clothing-button";
 import { isUuid } from "@/lib/clothing/entries";
 import { getClothing, getSessionUserId } from "@/lib/clothing/entry-service";
-import { readWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
+import { fallbackWardrobeLocation, wardrobeHref, type WardrobeSearch } from "@/lib/clothing/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export default async function ClothingDetailPage({
   const item = isUuid(id) ? await getClothing(userId, id) : null;
   if (!item) notFound();
 
-  const location = readWardrobeLocation(await searchParams);
+  const location = fallbackWardrobeLocation(await searchParams);
   const details = [
     { label: "品牌", value: item.brand },
     { label: "颜色", value: item.color },
@@ -65,13 +66,16 @@ export default async function ClothingDetailPage({
               </span>
               <h1 className="wardrobe-title mt-3 break-all">{item.name}</h1>
             </div>
-            <Link
-              href={wardrobeHref(`/wardrobe/${item.id}/edit`, location)}
-              className={buttonVariants()}
-            >
-              <Pencil aria-hidden="true" />
-              编辑
-            </Link>
+            <div className="flex shrink-0 gap-2">
+              <DeleteClothingButton clothingId={item.id} />
+              <Link
+                href={wardrobeHref(`/wardrobe/${item.id}/edit`, location)}
+                className={buttonVariants()}
+              >
+                <Pencil aria-hidden="true" />
+                编辑
+              </Link>
+            </div>
           </header>
 
           {details.length > 0 && (

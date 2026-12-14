@@ -4,6 +4,8 @@
  */
 
 export const PAGE_SIZE = 20;
+export const TAG_NAME_MAX_LENGTH = 100;
+export const SEARCH_QUERY_MAX_LENGTH = 200;
 
 export const NAME_MAX_LENGTH = 200;
 export const BRAND_MAX_LENGTH = 100;
@@ -417,4 +419,111 @@ export function parsePage(raw: string | undefined): number {
   const value = Number(raw ?? "1");
   if (!Number.isFinite(value) || value < 1) return 1;
   return Math.floor(value);
+}
+
+export interface ClothingListFilters {
+  categoryId?: string;
+  q?: string;
+  brand?: string;
+  season?: string;
+  style?: string;
+  tagId?: string;
+  page: number;
+}
+
+function parseOptionalBoundedText(
+  raw: string | undefined,
+  max: number,
+  field: string,
+  label: string
+): ValidationResult<string | undefined> {
+  if (raw === undefined) return { ok: true, value: undefined };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: undefined };
+  if (Array.from(trimmed).length > max) {
+    return { ok: false, field, message: `${label}不能超过 ${max} 字` };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function parseOptionalUuid(
+  raw: string | undefined,
+  field: string,
+  label: string
+): ValidationResult<string | undefined> {
+  if (raw === undefined || raw.trim() === "") return { ok: true, value: undefined };
+  if (!isUuid(raw.trim())) {
+    return { ok: false, field, message: `${label}格式不正确` };
+  }
+  return { ok: true, value: raw.trim() };
+}
+
+/** 列表查询：分类、关键字、品牌、季节、风格、标签与分页同时生效。 */
+export function parseClothingListFilters(input: {
+  categoryId?: string;
+  q?: string;
+  brand?: string;
+  season?: string;
+  style?: string;
+  tagId?: string;
+  page?: string;
+}): ValidationResult<ClothingListFilters> {
+  const categoryId = parseOptionalUuid(input.categoryId, "categoryId", "分类标识");
+  if (!categoryId.ok) return categoryId;
+  const tagId = parseOptionalUuid(input.tagId, "tagId", "标签标识");
+  if (!tagId.ok) return tagId;
+  const q = parseOptionalBoundedText(input.q, SEARCH_QUERY_MAX_LENGTH, "q", "搜索关键字");
+  if (!q.ok) return q;
+  const brand = parseOptionalBoundedText(input.brand, BRAND_MAX_LENGTH, "brand", "品牌");
+  if (!brand.ok) return brand;
+  const season = parseOptionalBoundedText(input.season, SEASON_MAX_LENGTH, "season", "季节");
+  if (!season.ok) return season;
+  const style = parseOptionalBoundedText(input.style, STYLE_MAX_LENGTH, "style", "风格");
+  if (!style.ok) return style;
+
+  return {
+    ok: true,
+    value: {
+      categoryId: categoryId.value,
+      q: q.value,
+      brand: brand.value,
+      season: season.value,
+      style: style.value,
+      tagId: tagId.value,
+      page: parsePage(input.page),
+    },
+  };
+}
+
+export function parseTagName(raw: unknown): ValidationResult<string> {
+  if (typeof raw !== "string") {
+    return { ok: false, field: "name", message: "标签名称格式不正确" };
+  }
+  const name = raw.trim();
+  if (!name) {
+    return { ok: false, field: "name", message: "请填写标签名称" };
+  }
+  if (Array.from(name).length > TAG_NAME_MAX_LENGTH) {
+    return { ok: false, field: "name", message: `标签名称不能超过 ${TAG_NAME_MAX_LENGTH} 字` };
+  }
+  return { ok: true, value: name };
+}
+
+export function wardrobeHref(
+  path: string,
+  location: ClothingListFilters,
+  itemId?: string
+): string {
+  const params = new URLSearchParams();
+  if (location.categoryId) params.set("categoryId", location.categoryId);
+  if (location.q) params.set("q", location.q);
+  if (location.brand) params.set("brand", location.brand);
+  if (location.season) params.set("season", location.season);
+  if (location.style) params.set("style", location.style);
+  if (location.tagId) params.set("tagId", location.tagId);
+  if (location.page > 1) params.set("page", String(location.page));
+
+  const query = params.size ? `?${params}` : "";
+  const anchor = itemId ? `#clothing-${itemId}` : "";
+  return `${path}${query}${anchor}`;
 }
