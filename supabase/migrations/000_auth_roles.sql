@@ -1,5 +1,6 @@
 -- GoTrue 已创建 auth.users 之后执行。
--- 补齐 PostgREST 角色与 auth.uid()。vanilla Postgres 不会自带这两样。
+-- 角色创建留在本文件：Docker 不会对已有数据目录重跑 docker-init。
+-- 本文件和版本登记在同一个事务里提交，失败时一起回滚。
 
 DO $$
 BEGIN

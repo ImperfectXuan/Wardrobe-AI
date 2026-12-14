@@ -1,6 +1,9 @@
 #!/bin/sh
 # 等待 GoTrue 健康后，按文件名顺序应用 supabase/migrations。
+# 每个文件和它的版本登记在同一个事务里提交。失败时两边一起回滚。
 # 已记录在 supabase_migrations.schema_migrations 的文件会跳过。
+# 脚本不会因为表已经存在就补记版本。手工建库又没有版本记录时，
+# 先核对哪些文件已经执行，再手工插入 version；直接跑本脚本会重放这些文件。
 # 补跑时使用: docker compose run --rm --no-deps migrate
 # STOP_BEFORE=002_clothing_categories.sql 可在该文件之前停住，便于回填演练。
 set -eu
@@ -45,8 +48,10 @@ for file in "$MIGRATIONS_DIR"/*.sql; do
     continue
   fi
   echo "apply ${version}"
-  psql -v ON_ERROR_STOP=1 -f "$file"
-  psql -v ON_ERROR_STOP=1 -c "INSERT INTO supabase_migrations.schema_migrations (version) VALUES ('${version}')"
+  psql -v ON_ERROR_STOP=1 --single-transaction -v migration_version="$version" <<EOF
+\i $file
+INSERT INTO supabase_migrations.schema_migrations (version) VALUES (:'migration_version');
+EOF
 done
 
 psql -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema'" || true
