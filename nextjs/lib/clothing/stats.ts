@@ -10,6 +10,7 @@ const BRAND_TOP_N = 8;
 const TREND_MONTHS = 6;
 const RECENT_LIMIT = 10;
 const TIME_ZONE = "Asia/Shanghai";
+const POSTGREST_PAGE = 1000;
 
 export interface BrandSlice {
   brand: string;
@@ -82,17 +83,25 @@ function recentMonthKeys(now: Date): string[] {
 
 export async function getStatsSummary(userId: string, now = new Date()): Promise<StatsSummary> {
   const supabase = await createServiceSupabase();
-  const { data, error } = await supabase
-    .from("clothing_items")
-    .select("id, name, category_id, brand, created_at")
-    .eq("user_id", userId)
-    .eq("is_deleted", false);
+  const items: ItemRow[] = [];
+  let offset = 0;
+  for (;;) {
+    const { data, error } = await supabase
+      .from("clothing_items")
+      .select("id, name, category_id, brand, created_at")
+      .eq("user_id", userId)
+      .eq("is_deleted", false)
+      .order("id", { ascending: true })
+      .range(offset, offset + POSTGREST_PAGE - 1);
 
-  if (error) {
-    throw new ClothingEntryError(`stats summary: ${error.message}`);
+    if (error) {
+      throw new ClothingEntryError(`stats summary: ${error.message}`);
+    }
+    const page = (data ?? []) as ItemRow[];
+    items.push(...page);
+    if (page.length < POSTGREST_PAGE) break;
+    offset += POSTGREST_PAGE;
   }
-
-  const items = (data ?? []) as ItemRow[];
   const currentMonth = monthKey(now);
   const brandCounts = new Map<string, number>();
   const categoryCounts = new Map<string, number>();
@@ -137,16 +146,20 @@ export async function getStatsSummary(userId: string, now = new Date()): Promise
   if (recentRows.length > 0) {
     const { data: uploads, error: uploadError } = await supabase
       .from("clothing_uploads")
-      .select("id, clothing_id")
+      .select("id, clothing_id, created_at")
       .in(
         "clothing_id",
         recentRows.map((item) => item.id)
-      );
+      )
+      .eq("status", "attached")
+      .order("created_at", { ascending: false });
     if (uploadError) {
       throw new ClothingEntryError(`stats uploads: ${uploadError.message}`);
     }
     for (const upload of (uploads ?? []) as Array<{ id: string; clothing_id: string | null }>) {
-      if (upload.clothing_id) uploadByItem.set(upload.clothing_id, upload.id);
+      if (upload.clothing_id && !uploadByItem.has(upload.clothing_id)) {
+        uploadByItem.set(upload.clothing_id, upload.id);
+      }
     }
   }
 

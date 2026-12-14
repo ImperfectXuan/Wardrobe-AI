@@ -67,7 +67,10 @@ export default async function ClothingDetailPage({
               <h1 className="wardrobe-title mt-3 break-all">{item.name}</h1>
             </div>
             <div className="flex shrink-0 gap-2">
-              <DeleteClothingButton clothingId={item.id} />
+              <DeleteClothingButton
+                clothingId={item.id}
+                returnHref={wardrobeHref("/wardrobe", location)}
+              />
               <Link
                 href={wardrobeHref(`/wardrobe/${item.id}/edit`, location)}
                 className={buttonVariants()}

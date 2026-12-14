@@ -26,22 +26,27 @@ export default function SettingsPage() {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const response = await fetch("/api/auth/me");
-      if (response.status === 401) {
-        router.push("/auth/login");
-        return;
+      try {
+        const response = await fetch("/api/auth/me");
+        if (cancelled) return;
+        if (response.status === 401) {
+          router.push("/auth/login");
+          return;
+        }
+        const body = (await response.json().catch(() => null)) as ProfileResponse | null;
+        if (cancelled) return;
+        if (!response.ok || !body) {
+          toast.error(body?.error?.message || "资料暂时无法加载");
+          return;
+        }
+        setEmail(body.email);
+        setNickname(body.nickname ?? "");
+        setAvatarUrl(body.avatarUrl);
+      } catch {
+        if (!cancelled) toast.error("资料暂时无法加载");
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      const body = (await response.json()) as ProfileResponse;
-      if (!response.ok) {
-        toast.error(body.error?.message || "资料暂时无法加载");
-        setLoading(false);
-        return;
-      }
-      if (cancelled) return;
-      setEmail(body.email);
-      setNickname(body.nickname ?? "");
-      setAvatarUrl(body.avatarUrl);
-      setLoading(false);
     }
     void load();
     return () => {
@@ -73,7 +78,7 @@ export default function SettingsPage() {
         return;
       }
       setNickname(body.nickname ?? "");
-      setAvatarUrl(body.avatarUrl ? `${body.avatarUrl}?t=${Date.now()}` : null);
+      setAvatarUrl(body.avatarUrl);
       setFile(null);
       toast.success("已保存");
       router.refresh();

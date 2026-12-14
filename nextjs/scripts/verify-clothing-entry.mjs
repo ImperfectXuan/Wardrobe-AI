@@ -2,6 +2,7 @@
 // 覆盖请求校验、AI 建议回填/采用规则、保存重试标识、DTO 映射与分页解析（不依赖网络与数据库）。
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   parseClothingListFilters,
   parsePage,
@@ -17,6 +18,7 @@ import {
   buildCreateRequest,
   classifyCreateResponse,
 } from "../lib/clothing/submission.ts";
+import { avatarPreviewFor } from "../lib/avatar-preview.ts";
 
 const results = [];
 
@@ -419,6 +421,33 @@ check("筛选链接保留组合条件", () => {
     }),
     `/wardrobe?categoryId=${CATEGORY_ID}&q=%E5%A4%96%E5%A5%97&brand=%E7%A4%BA%E4%BE%8B&season=%E5%86%AC&style=%E5%95%86%E5%8A%A1&tagId=${TAG_A}&page=2`
   );
+});
+
+check("按标签筛选与当前用户条件在同一条查询", () => {
+  const source = readFileSync(new URL("../lib/clothing/entry-service.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export async function listClothing");
+  const end = source.indexOf("export async function getClothing");
+  const body = source.slice(start, end);
+  assert.match(body, /clothing_tags!inner\(tag_id\)/);
+  assert.match(body, /\.eq\("clothing_tags\.tag_id", options\.tagId\)/);
+  assert.equal(body.includes('.from("clothing_tags")'), false);
+});
+
+check("统计只计已挂接上传并分页读取衣物", () => {
+  const source = readFileSync(new URL("../lib/clothing/stats.ts", import.meta.url), "utf8");
+  assert.match(source, /\.eq\("status", "attached"\)/);
+  assert.match(source, /\.range\(offset, offset \+ POSTGREST_PAGE - 1\)/);
+});
+
+check("头像预览地址带对象版本且不暴露存储路径", () => {
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const version = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const first = avatarPreviewFor(userId, `users/${userId}/avatars/${version}.png`);
+  const second = avatarPreviewFor(userId, `users/${userId}/avatars/bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee.jpg`);
+  assert.equal(first, `/api/auth/avatar?v=${version}`);
+  assert.notEqual(first, second);
+  assert.equal(first?.includes("users/"), false);
+  assert.equal(avatarPreviewFor(userId, `users/22222222-2222-4222-8222-222222222222/avatars/${version}.png`), null);
 });
 
 const failed = results.filter((result) => !result.ok);

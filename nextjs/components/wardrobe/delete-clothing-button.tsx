@@ -14,7 +14,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-export function DeleteClothingButton({ clothingId }: { clothingId: string }) {
+export function DeleteClothingButton({
+  clothingId,
+  returnHref,
+}: {
+  clothingId: string;
+  returnHref: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -32,7 +38,7 @@ export function DeleteClothingButton({ clothingId }: { clothingId: string }) {
       }
       toast.success("已删除");
       setOpen(false);
-      router.push("/wardrobe");
+      router.push(returnHref);
       router.refresh();
     } catch {
       toast.error("删除失败，请稍后重试");

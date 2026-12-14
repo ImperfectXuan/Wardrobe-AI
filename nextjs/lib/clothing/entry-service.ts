@@ -146,14 +146,16 @@ async function loadUploadMap(itemIds: string[]): Promise<Map<string, string>> {
   const supabase = await createServiceSupabase();
   const { data, error } = await supabase
     .from("clothing_uploads")
-    .select("id, clothing_id")
-    .in("clothing_id", itemIds);
+    .select("id, clothing_id, created_at")
+    .in("clothing_id", itemIds)
+    .eq("status", "attached")
+    .order("created_at", { ascending: false });
 
   if (error) {
     throw new ClothingEntryError(`load uploads: ${error.message}`);
   }
   for (const row of (data ?? []) as Array<{ id: string; clothing_id: string | null }>) {
-    if (row.clothing_id) {
+    if (row.clothing_id && !map.has(row.clothing_id)) {
       map.set(row.clothing_id, row.id);
     }
   }
@@ -244,6 +246,22 @@ function escapeIlike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+function applyTextFilters<
+  Q extends {
+    eq: (column: string, value: string | boolean) => Q;
+    ilike: (column: string, value: string) => Q;
+  },
+>(query: Q, userId: string, options: ListClothingOptions): Q {
+  let next = query.eq("user_id", userId).eq("is_deleted", false);
+  if (options.categoryId) next = next.eq("category_id", options.categoryId);
+  if (options.q) next = next.ilike("name", `%${escapeIlike(options.q)}%`);
+  // 自由输入按整段、大小写不敏感匹配，通配符按字面量处理。
+  if (options.brand) next = next.ilike("brand", escapeIlike(options.brand));
+  if (options.season) next = next.ilike("season", escapeIlike(options.season));
+  if (options.style) next = next.ilike("style", escapeIlike(options.style));
+  return next;
+}
+
 export async function listClothing(
   userId: string,
   options: ListClothingOptions
@@ -252,43 +270,24 @@ export async function listClothing(
   const from = (options.page - 1) * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
 
-  let query = supabase
-    .from("clothing_items")
-    .select("*", { count: "exact" })
-    .eq("user_id", userId)
-    .eq("is_deleted", false);
+  // 标签条件必须和 user_id 在同一条查询里过滤。系统标签被所有人共用，
+  // 不能先取出该标签的全部 clothing_id。
+  const selected = options.tagId
+    ? applyTextFilters(
+        supabase
+          .from("clothing_items")
+          .select("*, clothing_tags!inner(tag_id)", { count: "exact" })
+          .eq("clothing_tags.tag_id", options.tagId),
+        userId,
+        options
+      )
+    : applyTextFilters(
+        supabase.from("clothing_items").select("*", { count: "exact" }),
+        userId,
+        options
+      );
 
-  if (options.categoryId) {
-    query = query.eq("category_id", options.categoryId);
-  }
-  if (options.q) {
-    query = query.ilike("name", `%${escapeIlike(options.q)}%`);
-  }
-  if (options.brand) {
-    query = query.eq("brand", options.brand);
-  }
-  if (options.season) {
-    query = query.eq("season", options.season);
-  }
-  if (options.style) {
-    query = query.eq("style", options.style);
-  }
-  if (options.tagId) {
-    const { data: links, error: linkError } = await supabase
-      .from("clothing_tags")
-      .select("clothing_id")
-      .eq("tag_id", options.tagId);
-    if (linkError) {
-      throw new ClothingEntryError(`list clothing tags: ${linkError.message}`);
-    }
-    const ids = ((links ?? []) as Array<{ clothing_id: string }>).map((link) => link.clothing_id);
-    if (ids.length === 0) {
-      return { items: [], page: options.page, pageSize: PAGE_SIZE, total: 0 };
-    }
-    query = query.in("id", ids);
-  }
-
-  const { data, error, count } = await query
+  const { data, error, count } = await selected
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .range(from, to);

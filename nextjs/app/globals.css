@@ -100,6 +100,7 @@
     padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
   }
 
+  /* 与 Tailwind md（768px）对齐。更早取消底部留白会让 640–767px 的底栏挡住内容。 */
   @media (min-width: 768px) {
     .with-mobile-action {
       padding-bottom: 2.5rem;

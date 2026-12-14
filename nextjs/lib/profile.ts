@@ -8,9 +8,15 @@ import { getObjectBuffer, putObject, removeObject } from "@/lib/minio";
 import { validateDecodableImage } from "@/lib/clothing/image-validate";
 import { MAX_IMAGE_BYTES } from "@/lib/clothing/uploads";
 import type { ImageValidationFailure } from "@/lib/clothing/image-validate";
+import {
+  avatarPreviewFor,
+  isOwnAvatarObjectKey,
+  mediaTypeForAvatarKey,
+} from "./avatar-preview";
 
-export const NICKNAME_MAX_LENGTH = 100;
+export { avatarPreviewFor, isOwnAvatarObjectKey, mediaTypeForAvatarKey };
 export const AVATAR_PREVIEW_PATH = "/api/auth/avatar";
+export const NICKNAME_MAX_LENGTH = 100;
 
 export interface ProfileView {
   id: string;
@@ -45,27 +51,10 @@ export function parseNickname(raw: unknown): NicknameResult {
   return { ok: true, value: nickname };
 }
 
-export function isOwnAvatarObjectKey(userId: string, key: string): boolean {
-  const prefix = `users/${userId}/avatars/`;
-  if (!key.startsWith(prefix) || key.includes("..")) return false;
-  return /^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(key.slice(prefix.length));
-}
-
-export function mediaTypeForAvatarKey(key: string): string {
-  if (key.toLowerCase().endsWith(".png")) return "image/png";
-  if (key.toLowerCase().endsWith(".webp")) return "image/webp";
-  return "image/jpeg";
-}
-
 function nicknameFromMetadata(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== "object") return null;
   const nickname = (metadata as { nickname?: unknown }).nickname;
   return typeof nickname === "string" && nickname.trim() ? nickname.trim() : null;
-}
-
-export function avatarPreviewFor(userId: string, objectKey: string | null): string | null {
-  if (!objectKey || !isOwnAvatarObjectKey(userId, objectKey)) return null;
-  return AVATAR_PREVIEW_PATH;
 }
 
 export async function getOwnProfile(): Promise<ProfileView | null> {
