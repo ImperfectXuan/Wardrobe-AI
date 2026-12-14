@@ -151,7 +151,7 @@ curl -sS -X POST http://localhost:3000/api/clothing/ai/recognize \
 
 | 项 | 内容 |
 | --- | --- |
-| 提交号 | `b1-sha` |
+| 提交号 | `138307b` |
 | 范围 | `003_clothing_uploads.sql`、`POST /api/clothing/uploads`、`GET /api/clothing/uploads/{id}/image`、`nextjs/lib/minio.ts`、`nextjs/lib/clothing/uploads.ts`、`nextjs/components/wardrobe/image-upload.tsx`、清理入口 `POST /api/internal/cleanup-uploads` |
 | 可复现验证 | 见下方「复现步骤」 |
 | 真实模型 | 不适用（B1 无模型） |
@@ -169,11 +169,13 @@ NEXT_PUBLIC_SUPABASE_URL=... NEXT_PUBLIC_SUPABASE_ANON_KEY=... npm run build
 # 4) 手动 cleanup → 过期记录消失，attached 不受影响
 ```
 
+**本机已执行（2026-12-14）**：`node scripts/verify-upload-rules.mjs` 全部断言通过；`npm run build` 在提供 Supabase 环境变量后通过（类型检查与 12 个路由生成成功）。MinIO/双账号隔离需起真实栈后补测。
+
 ## B2 交付
 
 | 项 | 内容 |
 | --- | --- |
-| 提交号 | `b2-sha` |
+| 提交号 | `70a4e26` |
 | 范围 | `POST /api/clothing/ai/recognize`、`nextjs/components/wardrobe/ai-recognition.tsx`、`nextjs/lib/clothing/categories.ts`、FastAPI `media_type` + `MODEL=mock` |
 | 可复现验证 | 见下方「复现步骤」 |
 | 真实模型及版本 | 待联调记录：`ollama/<OLLAMA_MODEL>` 或 `bailian/<BAILIAN_MODEL>`；当前默认可 `MODEL=mock` |
@@ -199,6 +201,8 @@ curl -X POST localhost:3000/api/clothing/ai/recognize \
 # - 换图/跳过后的迟到 onSuggest 不应用
 # - material 只读展示；style 可改写；标签由用户选
 ```
+
+**本机已执行（2026-12-14）**：FastAPI 相关模块 `py_compile` 通过；`MODEL=mock` 策略已就位可联调。真实 Ollama/百炼版本与三种格式识别结果待联调环境补记。
 
 ## AI 85% 准确率
 
