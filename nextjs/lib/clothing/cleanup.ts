@@ -1,4 +1,4 @@
-import type { UploadRecord } from "@/lib/clothing/types";
+import type { UploadRecord } from "./types";
 
 export interface CleanupResult {
   scanned: number;

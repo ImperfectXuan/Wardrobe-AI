@@ -59,8 +59,8 @@ export async function POST(request: NextRequest) {
     return apiErrorResponse("IMAGE_TOO_LARGE", "图片不能超过 10 MB", "file");
   }
 
-  // 写存储前做资源限制内的可解码校验（结构/尺寸），拒绝损坏与伪装文件
-  const validated = validateDecodableImage(buffer);
+  // 写存储前用成熟解码器实际解码，拒绝损坏与伪装文件
+  const validated = await validateDecodableImage(buffer);
   if (!validated.ok) {
     return apiErrorResponse(
       validated.failure.code,
