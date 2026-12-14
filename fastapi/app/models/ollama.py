@@ -22,8 +22,13 @@ PROMPT = """你是一个专业的服饰分析师。请分析这张衣物照片�
 
 
 class OllamaStrategy(BaseModelStrategy):
-    async def recognize_clothing(self, image_url: str) -> ClothingAttributes:
-        # 将图片下载为 base64
+    @property
+    def model_name(self) -> str:
+        return f"ollama/{OLLAMA_MODEL}"
+
+    async def recognize_clothing(
+        self, image_url: str, media_type: str = "image/jpeg"
+    ) -> ClothingAttributes:
         async with httpx.AsyncClient(timeout=30.0) as client:
             img_resp = await client.get(image_url)
             img_resp.raise_for_status()
@@ -45,6 +50,5 @@ class OllamaStrategy(BaseModelStrategy):
             resp.raise_for_status()
             data = resp.json()
 
-        # Ollama 返回的 response 字段是 JSON 字符串
         raw = json.loads(data["response"])
         return ClothingAttributes(**raw)
