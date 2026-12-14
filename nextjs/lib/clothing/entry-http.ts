@@ -8,6 +8,8 @@ export type EntryErrorCode =
   | "NOT_FOUND"
   | "REQUEST_ID_CONFLICT"
   | "UPLOAD_ALREADY_USED"
+  | "TAG_NAME_CONFLICT"
+  | "TAG_SYSTEM_LOCKED"
   | "INTERNAL_ERROR";
 
 const STATUS_BY_CODE: Record<EntryErrorCode, number> = {
@@ -16,6 +18,8 @@ const STATUS_BY_CODE: Record<EntryErrorCode, number> = {
   NOT_FOUND: 404,
   REQUEST_ID_CONFLICT: 409,
   UPLOAD_ALREADY_USED: 409,
+  TAG_NAME_CONFLICT: 409,
+  TAG_SYSTEM_LOCKED: 403,
   INTERNAL_ERROR: 500,
 };
 

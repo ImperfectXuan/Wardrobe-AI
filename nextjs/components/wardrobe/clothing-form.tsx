@@ -92,6 +92,8 @@ export function ClothingForm({ mode, item, location, cancelHref }: ClothingFormP
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
     item?.tags.map((tag) => tag.id) ?? []
   );
+  const [newTagName, setNewTagName] = useState("");
+  const [creatingTag, setCreatingTag] = useState(false);
 
   const [uploadId, setUploadId] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -295,6 +297,36 @@ export function ClothingForm({ mode, item, location, cancelHref }: ClothingFormP
     },
     [markTouched]
   );
+
+  const createTag = useCallback(async () => {
+    const name = newTagName.trim();
+    if (!name || creatingTag) return;
+    setCreatingTag(true);
+    try {
+      const response = await fetch("/api/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | (TagSummary & { error?: { message?: string } })
+        | null;
+      if (!response.ok || !body || !("id" in body)) {
+        toast.error(body?.error?.message || "标签创建失败");
+        return;
+      }
+      setTags((current) =>
+        current.some((tag) => tag.id === body.id) ? current : [...current, body]
+      );
+      setSelectedTagIds((current) => (current.includes(body.id) ? current : [...current, body.id]));
+      setNewTagName("");
+      markTouched("tags");
+    } catch {
+      toast.error("标签创建失败，请稍后重试");
+    } finally {
+      setCreatingTag(false);
+    }
+  }, [creatingTag, markTouched, newTagName]);
 
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
@@ -752,6 +784,29 @@ export function ClothingForm({ mode, item, location, cancelHref }: ClothingFormP
                 {fieldErrors.tagIds ? (
                   <p className="text-sm text-destructive">{fieldErrors.tagIds}</p>
                 ) : null}
+                <div className="flex gap-2">
+                  <Input
+                    value={newTagName}
+                    maxLength={100}
+                    placeholder="新标签"
+                    aria-label="新标签"
+                    onChange={(event) => setNewTagName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void createTag();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={creatingTag || newTagName.trim().length === 0}
+                    onClick={() => void createTag()}
+                  >
+                    {creatingTag ? "添加中…" : "添加"}
+                  </Button>
+                </div>
               </div>
             </div>
           </details>
