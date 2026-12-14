@@ -207,3 +207,15 @@ curl -X POST localhost:3000/api/clothing/ai/recognize \
 ## AI 85% 准确率
 
 按后续确定的样本、真值和计分口径单独验收；本分支仅保证接口连通、建议回填与人工修正流程。
+
+## 与 C 线的接口差异同步（2026-12-14）
+
+以下来自 C 线，B 线行为保持不变，仅记录接缝：
+
+1. **`matchCategoryByName`**：A 线 002 的 `clothing_categories` **没有** `is_default` 列，默认分类以 `owner_id IS NULL` 表示。B 线已同步该判定（勿再 select `is_default`），否则识别 `categoryId` 恒为 `null`。
+2. **004 系统标签**：`tags.user_id` 可空 + `is_system`，预置 13 个；`GET /api/tags` 返回系统与本人标签。AI 的 `style` 仍只回填可编辑风格字段，**不写标签**。
+3. **写路径**：004 撤销 `authenticated` 对 `clothing_items`/`clothing_tags` 的直写；创建/更新只经 `create_clothing`/`update_clothing` RPC（`auth.uid()`）。图片绑定沿用 `attach_clothing_upload`。
+4. **真实栈联调（C 线）**：JPG/PNG/WebP 上传与预览通过；`MODEL=mock` 回填 color/style/season/material，人工改色保存成功，材质未落库；FastAPI 停止时识别 502，同一图片仍可手工保存 201。
+5. **迁移注意**：补跑 003/004 后执行 `NOTIFY pgrst, 'reload schema';`，否则新表不在 PostgREST 缓存。
+
+明细见 C 线 `docs/sdd/handoff/c-line.md`（随 `feat/wardrobe-entry` 提交）。

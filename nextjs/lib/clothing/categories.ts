@@ -9,6 +9,7 @@ const FALLBACK_DEFAULT_NAMES = ["上衣", "裤子", "外套", "鞋子", "配饰"
 
 /**
  * 按名称在默认分类与本人自定义分类中匹配。
+ * 002 无 is_default 列：默认分类以 owner_id IS NULL 表示（与 A 线 002 一致）。
  * 002 尚未应用或无匹配时返回 id=null，由用户手动选择分类。
  */
 export async function matchCategoryByName(
@@ -23,7 +24,7 @@ export async function matchCategoryByName(
   try {
     const { data, error } = await supabase
       .from("clothing_categories")
-      .select("id, name, owner_id, is_default")
+      .select("id, name, owner_id")
       .or(`owner_id.is.null,owner_id.eq.${userId}`)
       .ilike("name", name)
       .limit(8);
@@ -45,9 +46,7 @@ export async function matchCategoryByName(
       (row) => row.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
     );
     const preferred =
-      exact.find((row) => row.is_default || row.owner_id == null) ??
-      exact[0] ??
-      rows[0];
+      exact.find((row) => row.owner_id == null) ?? exact[0] ?? rows[0];
 
     return {
       id: preferred.id ?? null,
