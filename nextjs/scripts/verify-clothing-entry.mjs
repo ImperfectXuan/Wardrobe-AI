@@ -12,7 +12,7 @@ import {
 } from "../lib/clothing/entries.ts";
 import {
   buildCreateRequest,
-  isUnknownSaveStatus,
+  classifyCreateResponse,
 } from "../lib/clothing/submission.ts";
 
 const results = [];
@@ -301,27 +301,65 @@ check("冻结后修改表单内容不影响原请求", () => {
   assert.equal(request.requestId, REQUEST_ID);
 });
 
-check("只有 5xx 视为结果未知", () => {
-  assert.equal(isUnknownSaveStatus(500), true);
-  assert.equal(isUnknownSaveStatus(502), true);
-  assert.equal(isUnknownSaveStatus(503), true);
-  assert.equal(isUnknownSaveStatus(504), true);
-  assert.equal(isUnknownSaveStatus(400), false);
-  assert.equal(isUnknownSaveStatus(401), false);
-  assert.equal(isUnknownSaveStatus(404), false);
-  assert.equal(isUnknownSaveStatus(409), false);
+const RECORD_ID = "10000000-0000-4000-8000-000000000001";
+
+check("成功且带有效记录 ID 视为已保存", () => {
+  assert.equal(
+    classifyCreateResponse({ ok: true, status: 201, recordId: RECORD_ID }),
+    "saved"
+  );
+});
+
+check("成功但响应体缺失/无有效 ID 进入未知确认", () => {
+  assert.equal(classifyCreateResponse({ ok: true, status: 201, recordId: null }), "unknown");
+  assert.equal(classifyCreateResponse({ ok: true, status: 200, recordId: "not-a-uuid" }), "unknown");
+});
+
+check("业务写入路径的明确拒绝可解除未知状态", () => {
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 400, errorCode: "VALIDATION_ERROR" }),
+    "rejected"
+  );
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 400, errorCode: "UPLOAD_ALREADY_USED" }),
+    "rejected"
+  );
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 409, errorCode: "REQUEST_ID_CONFLICT" }),
+    "rejected"
+  );
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 404, errorCode: "NOT_FOUND" }),
+    "rejected"
+  );
+});
+
+check("401/5xx/未知错误保留未知状态", () => {
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 401, errorCode: "AUTH_REQUIRED" }),
+    "unknown"
+  );
+  assert.equal(classifyCreateResponse({ ok: false, status: 500 }), "unknown");
+  assert.equal(classifyCreateResponse({ ok: false, status: 503 }), "unknown");
+  assert.equal(
+    classifyCreateResponse({ ok: false, status: 403, errorCode: "INTERNAL_ERROR" }),
+    "unknown"
+  );
 });
 
 console.log("C3 显式采用建议");
 
-check("空字段或 AI 填入字段可显式采用", () => {
-  assert.equal(canAdoptSuggestion("color", "", new Set()), true);
-  assert.equal(canAdoptSuggestion("color", "   ", new Set()), true);
-  assert.equal(canAdoptSuggestion("color", "蓝色", new Set(["color"])), true);
+check("建议存在即可显式采用，不受手填值影响", () => {
+  assert.equal(canAdoptSuggestion("蓝色"), true);
 });
 
-check("用户手填的非空值不被显式采用覆盖", () => {
-  assert.equal(canAdoptSuggestion("color", "白色", new Set()), false);
+check("无建议时不可采用", () => {
+  assert.equal(canAdoptSuggestion(null), false);
+});
+
+check("分类不在当前可选项时不可采用", () => {
+  assert.equal(canAdoptSuggestion(CATEGORY_ID, new Set([CATEGORY_ID])), true);
+  assert.equal(canAdoptSuggestion(CATEGORY_ID, new Set()), false);
 });
 
 const failed = results.filter((result) => !result.ok);

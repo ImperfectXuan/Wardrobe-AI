@@ -34,7 +34,8 @@ import {
 } from "@/lib/clothing/entries";
 import {
   buildCreateRequest,
-  isUnknownSaveStatus,
+  classifyCreateResponse,
+  type CreateOutcome,
 } from "@/lib/clothing/submission";
 import { cn } from "@/lib/utils";
 
@@ -67,8 +68,6 @@ interface ResolvedError {
   message: string;
   field?: string;
 }
-
-type CreateOutcome = "saved" | "rejected" | "unknown";
 
 function readError(body: unknown, status: number): ResolvedError {
   const error = (body as ApiErrorBody | null)?.error;
@@ -108,6 +107,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
 
   // C1：结果未知时冻结的原始创建请求，重试只发送这一份内容与 requestId。
   const [unknownSave, setUnknownSave] = useState<CreateClothingInput | null>(null);
+  const [authExpired, setAuthExpired] = useState(false);
 
   // C3：当前图片对应的识别建议与“由 AI 填入”的字段来源。
   const [suggestions, setSuggestions] = useState<{
@@ -116,7 +116,6 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
   } | null>(null);
 
   const touched = useRef<Set<string>>(new Set());
-  const aiFilled = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -156,12 +155,10 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
   // 换图后旧建议与 AI 来源失效，避免应用到新图片。
   useEffect(() => {
     setSuggestions(null);
-    aiFilled.current.clear();
   }, [uploadId]);
 
   const markTouched = useCallback((field: string) => {
     touched.current.add(field);
-    aiFilled.current.delete(field);
   }, []);
 
   const clearFieldError = useCallback((field: string) => {
@@ -187,29 +184,19 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         new Set(categories.map((category) => category.id))
       );
 
-      const filled: string[] = [];
-      if (merged.categoryId !== categoryId) {
-        setCategoryId(merged.categoryId);
-        filled.push("categoryId");
-      }
-      if (merged.color !== color) {
-        setColor(merged.color);
-        filled.push("color");
-      }
-      if (merged.style !== style) {
-        setStyle(merged.style);
-        filled.push("style");
-      }
-      if (merged.season !== season) {
-        setSeason(merged.season);
-        filled.push("season");
-      }
-      filled.forEach((field) => aiFilled.current.add(field));
+      const filled =
+        merged.categoryId !== categoryId ||
+        merged.color !== color ||
+        merged.style !== style ||
+        merged.season !== season;
+
+      if (merged.categoryId !== categoryId) setCategoryId(merged.categoryId);
+      if (merged.color !== color) setColor(merged.color);
+      if (merged.style !== style) setStyle(merged.style);
+      if (merged.season !== season) setSeason(merged.season);
 
       toast.info(
-        filled.length > 0
-          ? "已回填空字段，其余建议可逐项采用"
-          : "识别完成，可对建议逐项采用"
+        filled ? "已回填空字段，其余建议可逐项采用" : "识别完成，可对建议逐项采用"
       );
     },
     [categories, categoryId, color, isCreate, season, style, uploadId]
@@ -248,19 +235,14 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
 
   const canAdoptField = useCallback(
     (field: SuggestionField): boolean => {
-      const value = suggestionValue(field);
-      if (!value) return false;
-      if (field === "categoryId" && !categories.some((category) => category.id === value)) {
-        return false;
-      }
-      // 空字段可填；AI 填过的可替换；用户手填的非空值不覆盖。
-      return canAdoptSuggestion(
-        field,
-        currentSuggestionValue(field),
-        aiFilled.current
-      );
+      // 显式采用只看建议本身是否有效；手填非空值不阻止用户主动采用。
+      const allowed =
+        field === "categoryId"
+          ? new Set(categories.map((category) => category.id))
+          : undefined;
+      return canAdoptSuggestion(suggestionValue(field), allowed);
     },
-    [categories, currentSuggestionValue, suggestionValue]
+    [categories, suggestionValue]
   );
 
   const adoptSuggestion = useCallback(
@@ -286,7 +268,6 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
           clearFieldError("season");
           break;
       }
-      aiFilled.current.add(field);
     },
     [canAdoptField, clearFieldError, suggestionValue]
   );
@@ -352,6 +333,8 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         body: JSON.stringify(request),
       });
     } catch {
+      setAuthExpired(false);
+      setFormError("网络异常，无法确认是否已保存。请先重试上次保存确认结果。");
       return "unknown";
     }
 
@@ -360,26 +343,53 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
       | ApiErrorBody
       | null;
 
-    if (response.ok) {
-      const saved = body as ClothingResponse | null;
+    const error = response.ok ? null : readError(body, response.status);
+    const recordId =
+      response.ok && typeof (body as ClothingResponse | null)?.id === "string"
+        ? (body as ClothingResponse).id
+        : null;
+
+    const outcome = classifyCreateResponse({
+      ok: response.ok,
+      status: response.status,
+      recordId,
+      errorCode: error?.code ?? null,
+    });
+
+    if (outcome === "saved" && recordId) {
+      setAuthExpired(false);
       toast.success("衣物已保存");
-      router.push(saved?.id ? `/wardrobe/${saved.id}` : "/wardrobe");
+      router.push(`/wardrobe/${recordId}`);
       router.refresh();
       return "saved";
     }
 
-    const error = readError(body, response.status);
-    if (isUnknownSaveStatus(response.status)) {
-      setFormError(`保存结果未知：${error.message}。请先重试上次保存以确认结果。`);
-      return "unknown";
+    if (outcome === "rejected" && error) {
+      setAuthExpired(false);
+      // 确定性拒绝：未写入记录，允许修正后用新标识重提。
+      if (error.field && error.field !== "requestId") {
+        setFieldErrors({ [error.field]: error.message });
+      }
+      setFormError(error.message);
+      return "rejected";
     }
 
-    // 确定性拒绝：未写入记录，允许修正后用新标识重提。
-    if (error.field && error.field !== "requestId") {
-      setFieldErrors({ [error.field]: error.message });
+    // 结果未知：保留冻结请求，认证恢复后仍用原键、原内容重试。
+    setAuthExpired(response.status === 401);
+    if (response.status === 401) {
+      setFormError(
+        "登录状态已失效，无法确认上次保存是否写入。请重新登录后回到本页点击「重试上次保存」。"
+      );
+    } else if (response.ok) {
+      setFormError(
+        "保存响应不完整，无法确认是否已写入。请点击「重试上次保存」确认结果。"
+      );
+    } else {
+      setFormError(
+        `保存结果未知：${error?.message ?? "服务暂时不可用"}。请先重试上次保存以确认结果。`
+      );
     }
-    setFormError(error.message);
-    return "rejected";
+    return "unknown";
   }
 
   async function retryUnknownSave() {
@@ -475,9 +485,6 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     const outcome = await sendCreate(request);
     if (outcome === "unknown") {
       setUnknownSave(request);
-      setFormError(
-        "网络异常或服务暂时不可用，无法确认是否已保存。请先重试上次保存确认结果，确认前不会创建新记录。"
-      );
     }
     setSaving(false);
   }
@@ -553,7 +560,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
                 <div>
                   <p className="text-sm font-medium">可采用的识别建议</p>
                   <p className="text-xs text-muted-foreground">
-                    仅点击「采用」时写入对应字段；手动填写且非空的值不会被覆盖。
+                    自动回填只补空字段；点击「采用」只覆盖对应字段（可覆盖已手填内容）。
                   </p>
                 </div>
                 <ul className="flex flex-col gap-1.5">
@@ -581,8 +588,8 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
                             disabled={!adoptable || interactionLocked || adopted}
                             title={
                               adoptable
-                                ? "采用该建议"
-                                : "该字段已手动填写，不自动覆盖"
+                                ? "采用该建议并覆盖该字段"
+                                : "该分类不在当前可选项中"
                             }
                             onClick={() => adoptSuggestion(field)}
                           >
@@ -789,6 +796,21 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
           上次保存的结果未知。请先点击「重试上次保存」，客户端会用原始请求标识和原始内容确认结果；
           确认前不会创建新记录。
+          {authExpired ? (
+            <>
+              {" "}
+              登录状态已失效，可先
+              <a
+                href="/auth/login"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                在新标签页登录
+              </a>
+              ，再回到本页重试。
+            </>
+          ) : null}
         </div>
       ) : null}
 

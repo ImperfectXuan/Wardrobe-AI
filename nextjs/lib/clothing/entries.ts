@@ -400,15 +400,17 @@ export function applySuggestions(
 }
 
 /**
- * C3：显式采用建议的写入条件——空字段可采纳；由 AI 填入的字段可替换；
- * 用户手动填写且非空的值不覆盖。
+ * C3：显式采用的判断与自动回填解耦。
+ * 自动回填只填空且未被用户编辑的字段；显式采用只要建议值存在且（分类）在当前可选项中即可，
+ * 允许用户主动覆盖已手填的非空值。
  */
 export function canAdoptSuggestion(
-  field: string,
-  currentValue: string,
-  aiFilledFields: ReadonlySet<string>
+  suggestionValue: string | null,
+  allowedValues?: ReadonlySet<string>
 ): boolean {
-  return currentValue.trim() === "" || aiFilledFields.has(field);
+  if (!suggestionValue) return false;
+  if (allowedValues && !allowedValues.has(suggestionValue)) return false;
+  return true;
 }
 
 export function parsePage(raw: string | undefined): number {
