@@ -1,14 +1,19 @@
 // C 线前端逻辑验证：在 nextjs/ 下执行 `node scripts/verify-clothing-entry.mjs`。
-// 覆盖请求校验、AI 建议回填规则、DTO 映射与分页解析（不依赖网络与数据库）。
+// 覆盖请求校验、AI 建议回填/采用规则、保存重试标识、DTO 映射与分页解析（不依赖网络与数据库）。
 
 import assert from "node:assert/strict";
 import {
   applySuggestions,
+  canAdoptSuggestion,
   parseCreateClothingBody,
   parsePage,
   parseUpdateClothingBody,
   toClothingItem,
 } from "../lib/clothing/entries.ts";
+import {
+  buildCreateRequest,
+  isUnknownSaveStatus,
+} from "../lib/clothing/submission.ts";
 
 const results = [];
 
@@ -246,6 +251,77 @@ check("分页参数容错", () => {
   assert.equal(parsePage("-3"), 1);
   assert.equal(parsePage("2.9"), 2);
   assert.equal(parsePage("abc"), 1);
+});
+
+console.log("C1 保存重试：冻结请求与结果分类");
+
+check("创建请求包含 uploadId、requestId 与标签快照", () => {
+  const snapshot = {
+    name: "  黑色外套  ",
+    categoryId: CATEGORY_ID,
+    brand: "  示例 ",
+    color: " 黑色 ",
+    style: "",
+    season: " 冬 ",
+    notes: "   ",
+    tagIds: [TAG_A, TAG_B],
+    uploadId: UPLOAD_ID,
+  };
+  const request = buildCreateRequest(snapshot, REQUEST_ID);
+  assert.equal(request.name, "黑色外套");
+  assert.equal(request.brand, "示例");
+  assert.equal(request.color, "黑色");
+  assert.equal(request.style, null);
+  assert.equal(request.season, "冬");
+  assert.equal(request.notes, null);
+  assert.equal(request.uploadId, UPLOAD_ID);
+  assert.equal(request.requestId, REQUEST_ID);
+  assert.deepEqual(request.tagIds, [TAG_A, TAG_B]);
+});
+
+check("冻结后修改表单内容不影响原请求", () => {
+  const snapshot = {
+    name: "黑色外套",
+    categoryId: CATEGORY_ID,
+    brand: "",
+    color: "",
+    style: "",
+    season: "",
+    notes: "",
+    tagIds: [TAG_A],
+    uploadId: UPLOAD_ID,
+  };
+  const request = buildCreateRequest(snapshot, REQUEST_ID);
+  snapshot.name = "白色外套";
+  snapshot.tagIds.push(TAG_B);
+  snapshot.uploadId = "31000000-0000-4000-8000-0000000000ff";
+  assert.equal(request.name, "黑色外套");
+  assert.deepEqual(request.tagIds, [TAG_A]);
+  assert.equal(request.uploadId, UPLOAD_ID);
+  assert.equal(request.requestId, REQUEST_ID);
+});
+
+check("只有 5xx 视为结果未知", () => {
+  assert.equal(isUnknownSaveStatus(500), true);
+  assert.equal(isUnknownSaveStatus(502), true);
+  assert.equal(isUnknownSaveStatus(503), true);
+  assert.equal(isUnknownSaveStatus(504), true);
+  assert.equal(isUnknownSaveStatus(400), false);
+  assert.equal(isUnknownSaveStatus(401), false);
+  assert.equal(isUnknownSaveStatus(404), false);
+  assert.equal(isUnknownSaveStatus(409), false);
+});
+
+console.log("C3 显式采用建议");
+
+check("空字段或 AI 填入字段可显式采用", () => {
+  assert.equal(canAdoptSuggestion("color", "", new Set()), true);
+  assert.equal(canAdoptSuggestion("color", "   ", new Set()), true);
+  assert.equal(canAdoptSuggestion("color", "蓝色", new Set(["color"])), true);
+});
+
+check("用户手填的非空值不被显式采用覆盖", () => {
+  assert.equal(canAdoptSuggestion("color", "白色", new Set()), false);
 });
 
 const failed = results.filter((result) => !result.ok);

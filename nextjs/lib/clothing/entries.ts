@@ -399,6 +399,18 @@ export function applySuggestions(
   };
 }
 
+/**
+ * C3：显式采用建议的写入条件——空字段可采纳；由 AI 填入的字段可替换；
+ * 用户手动填写且非空的值不覆盖。
+ */
+export function canAdoptSuggestion(
+  field: string,
+  currentValue: string,
+  aiFilledFields: ReadonlySet<string>
+): boolean {
+  return currentValue.trim() === "" || aiFilledFields.has(field);
+}
+
 export function parsePage(raw: string | undefined): number {
   const value = Number(raw ?? "1");
   if (!Number.isFinite(value) || value < 1) return 1;

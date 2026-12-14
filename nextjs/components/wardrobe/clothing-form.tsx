@@ -1,6 +1,14 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { AiRecognition } from "@/components/wardrobe/ai-recognition";
@@ -10,17 +18,36 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { AiSuggestPayload } from "@/lib/clothing/types";
+import type {
+  AiRecognitionStatus,
+  AiSuggestions,
+  AiSuggestPayload,
+} from "@/lib/clothing/types";
 import {
   applySuggestions,
+  canAdoptSuggestion,
   type CategorySummary,
   type ClothingItemDto,
+  type CreateClothingInput,
   type FieldErrors,
   type TagSummary,
 } from "@/lib/clothing/entries";
+import {
+  buildCreateRequest,
+  isUnknownSaveStatus,
+} from "@/lib/clothing/submission";
 import { cn } from "@/lib/utils";
 
 const SEASON_OPTIONS = ["春", "夏", "秋", "冬", "春夏", "秋冬", "四季"];
+
+const SUGGESTION_ROWS = [
+  { field: "categoryId", label: "分类" },
+  { field: "color", label: "颜色" },
+  { field: "style", label: "风格" },
+  { field: "season", label: "季节" },
+] as const;
+
+type SuggestionField = (typeof SUGGESTION_ROWS)[number]["field"];
 
 interface ClothingFormProps {
   mode: "create" | "edit";
@@ -40,6 +67,8 @@ interface ResolvedError {
   message: string;
   field?: string;
 }
+
+type CreateOutcome = "saved" | "rejected" | "unknown";
 
 function readError(body: unknown, status: number): ResolvedError {
   const error = (body as ApiErrorBody | null)?.error;
@@ -77,8 +106,17 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
 
+  // C1：结果未知时冻结的原始创建请求，重试只发送这一份内容与 requestId。
+  const [unknownSave, setUnknownSave] = useState<CreateClothingInput | null>(null);
+
+  // C3：当前图片对应的识别建议与“由 AI 填入”的字段来源。
+  const [suggestions, setSuggestions] = useState<{
+    uploadId: string;
+    values: AiSuggestions;
+  } | null>(null);
+
   const touched = useRef<Set<string>>(new Set());
-  const lastSubmit = useRef<{ requestId: string; payload: string } | null>(null);
+  const aiFilled = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -115,8 +153,15 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     };
   }, [router]);
 
+  // 换图后旧建议与 AI 来源失效，避免应用到新图片。
+  useEffect(() => {
+    setSuggestions(null);
+    aiFilled.current.clear();
+  }, [uploadId]);
+
   const markTouched = useCallback((field: string) => {
     touched.current.add(field);
+    aiFilled.current.delete(field);
   }, []);
 
   const clearFieldError = useCallback((field: string) => {
@@ -128,10 +173,12 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     });
   }, []);
 
-  const applyAiSuggestions = useCallback(
+  const handleSuggest = useCallback(
     (payload: AiSuggestPayload) => {
       // 只接收与当前图片匹配的建议；换图后的迟到结果直接丢弃。
       if (!isCreate || payload.uploadId !== uploadId) return;
+
+      setSuggestions({ uploadId: payload.uploadId, values: payload.suggestions });
 
       const merged = applySuggestions(
         { categoryId, color, style, season },
@@ -140,13 +187,108 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         new Set(categories.map((category) => category.id))
       );
 
-      if (merged.categoryId !== categoryId) setCategoryId(merged.categoryId);
-      if (merged.color !== color) setColor(merged.color);
-      if (merged.style !== style) setStyle(merged.style);
-      if (merged.season !== season) setSeason(merged.season);
-      toast.info("已回填识别建议，可自行修改");
+      const filled: string[] = [];
+      if (merged.categoryId !== categoryId) {
+        setCategoryId(merged.categoryId);
+        filled.push("categoryId");
+      }
+      if (merged.color !== color) {
+        setColor(merged.color);
+        filled.push("color");
+      }
+      if (merged.style !== style) {
+        setStyle(merged.style);
+        filled.push("style");
+      }
+      if (merged.season !== season) {
+        setSeason(merged.season);
+        filled.push("season");
+      }
+      filled.forEach((field) => aiFilled.current.add(field));
+
+      toast.info(
+        filled.length > 0
+          ? "已回填空字段，其余建议可逐项采用"
+          : "识别完成，可对建议逐项采用"
+      );
     },
     [categories, categoryId, color, isCreate, season, style, uploadId]
+  );
+
+  const handleRecognitionStatus = useCallback((status: AiRecognitionStatus) => {
+    // 新的识别过程或主动跳过后，旧建议不再可用。
+    if (status === "loading" || status === "skipped" || status === "stale") {
+      setSuggestions(null);
+    }
+  }, []);
+
+  const suggestionValue = useCallback(
+    (field: SuggestionField): string | null => {
+      if (!suggestions || suggestions.uploadId !== uploadId) return null;
+      return suggestions.values[field] ?? null;
+    },
+    [suggestions, uploadId]
+  );
+
+  const currentSuggestionValue = useCallback(
+    (field: SuggestionField): string => {
+      switch (field) {
+        case "categoryId":
+          return categoryId;
+        case "color":
+          return color;
+        case "style":
+          return style;
+        case "season":
+          return season;
+      }
+    },
+    [categoryId, color, season, style]
+  );
+
+  const canAdoptField = useCallback(
+    (field: SuggestionField): boolean => {
+      const value = suggestionValue(field);
+      if (!value) return false;
+      if (field === "categoryId" && !categories.some((category) => category.id === value)) {
+        return false;
+      }
+      // 空字段可填；AI 填过的可替换；用户手填的非空值不覆盖。
+      return canAdoptSuggestion(
+        field,
+        currentSuggestionValue(field),
+        aiFilled.current
+      );
+    },
+    [categories, currentSuggestionValue, suggestionValue]
+  );
+
+  const adoptSuggestion = useCallback(
+    (field: SuggestionField) => {
+      const value = suggestionValue(field);
+      if (!value || !canAdoptField(field)) return;
+
+      switch (field) {
+        case "categoryId":
+          setCategoryId(value);
+          clearFieldError("categoryId");
+          break;
+        case "color":
+          setColor(value);
+          clearFieldError("color");
+          break;
+        case "style":
+          setStyle(value);
+          clearFieldError("style");
+          break;
+        case "season":
+          setSeason(value);
+          clearFieldError("season");
+          break;
+      }
+      aiFilled.current.add(field);
+    },
+    [canAdoptField, clearFieldError, suggestionValue]
   );
 
   const groupedTags = useMemo(() => {
@@ -159,14 +301,17 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     return Array.from(groups.entries());
   }, [tags]);
 
-  const toggleTag = useCallback((tagId: string) => {
-    markTouched("tags");
-    setSelectedTagIds((current) =>
-      current.includes(tagId)
-        ? current.filter((id) => id !== tagId)
-        : [...current, tagId]
-    );
-  }, [markTouched]);
+  const toggleTag = useCallback(
+    (tagId: string) => {
+      markTouched("tags");
+      setSelectedTagIds((current) =>
+        current.includes(tagId)
+          ? current.filter((id) => id !== tagId)
+          : [...current, tagId]
+      );
+    },
+    [markTouched]
+  );
 
   function validate(): FieldErrors {
     const errors: FieldErrors = {};
@@ -185,7 +330,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     return errors;
   }
 
-  function buildPayload() {
+  function buildPatch() {
     return {
       name: name.trim(),
       categoryId,
@@ -198,48 +343,69 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
     };
   }
 
-  function resolveRequestId(payload: string): string {
-    if (lastSubmit.current?.payload === payload) {
-      return lastSubmit.current.requestId;
+  async function sendCreate(request: CreateClothingInput): Promise<CreateOutcome> {
+    let response: Response;
+    try {
+      response = await fetch("/api/clothing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    } catch {
+      return "unknown";
     }
-    const requestId = crypto.randomUUID();
-    lastSubmit.current = { requestId, payload };
-    return requestId;
+
+    const body = (await response.json().catch(() => null)) as
+      | ClothingResponse
+      | ApiErrorBody
+      | null;
+
+    if (response.ok) {
+      const saved = body as ClothingResponse | null;
+      toast.success("衣物已保存");
+      router.push(saved?.id ? `/wardrobe/${saved.id}` : "/wardrobe");
+      router.refresh();
+      return "saved";
+    }
+
+    const error = readError(body, response.status);
+    if (isUnknownSaveStatus(response.status)) {
+      setFormError(`保存结果未知：${error.message}。请先重试上次保存以确认结果。`);
+      return "unknown";
+    }
+
+    // 确定性拒绝：未写入记录，允许修正后用新标识重提。
+    if (error.field && error.field !== "requestId") {
+      setFieldErrors({ [error.field]: error.message });
+    }
+    setFormError(error.message);
+    return "rejected";
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
+  async function retryUnknownSave() {
+    if (!unknownSave || saving) return;
+    setSaving(true);
+    setFormError(null);
 
-    const errors = validate();
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      setFormError("请先处理标出的字段");
-      return;
+    const outcome = await sendCreate(unknownSave);
+    if (outcome === "saved" || outcome === "rejected") {
+      // saved 已跳转；rejected 表示服务端确认未写入，可回到编辑后重新提交。
+      setUnknownSave(null);
     }
+    setSaving(false);
+  }
 
+  async function submitPatch() {
     setSaving(true);
     setFieldErrors({});
     setFormError(null);
 
     try {
-      const base = buildPayload();
-      const response = isCreate
-        ? await fetch("/api/clothing", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...base,
-              uploadId,
-              requestId: resolveRequestId(JSON.stringify(base)),
-            }),
-          })
-        : await fetch(`/api/clothing/${item?.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(base),
-          });
-
+      const response = await fetch(`/api/clothing/${item?.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPatch()),
+      });
       const body = (await response.json().catch(() => null)) as
         | ClothingResponse
         | ApiErrorBody
@@ -255,17 +421,72 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
       }
 
       const saved = body as ClothingResponse;
-      toast.success(isCreate ? "衣物已保存" : "修改已保存");
+      toast.success("修改已保存");
       router.push(`/wardrobe/${saved.id}`);
       router.refresh();
     } catch {
-      setFormError("网络异常，未确认是否保存。请保留当前内容并用同一请求重试。");
+      setFormError("网络异常，未确认修改是否保存；请再次点击保存重试。");
     } finally {
       setSaving(false);
     }
   }
 
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+
+    if (unknownSave) {
+      await retryUnknownSave();
+      return;
+    }
+
+    const errors = validate();
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setFormError("请先处理标出的字段");
+      return;
+    }
+
+    if (!isCreate) {
+      await submitPatch();
+      return;
+    }
+
+    // 冻结本次创建的完整内容（含图片与标签）与 requestId。
+    const request = buildCreateRequest(
+      {
+        name,
+        categoryId,
+        brand,
+        color,
+        style,
+        season,
+        notes,
+        tagIds: selectedTagIds,
+        uploadId: uploadId ?? "",
+      },
+      crypto.randomUUID()
+    );
+
+    setSaving(true);
+    setFieldErrors({});
+    setFormError(null);
+
+    const outcome = await sendCreate(request);
+    if (outcome === "unknown") {
+      setUnknownSave(request);
+      setFormError(
+        "网络异常或服务暂时不可用，无法确认是否已保存。请先重试上次保存确认结果，确认前不会创建新记录。"
+      );
+    }
+    setSaving(false);
+  }
+
   const saveDisabled = saving || !uploadReady || optionsLoading;
+  const interactionLocked = saving || Boolean(unknownSave);
+
+  const shouldShowSuggestions =
+    isCreate && suggestions !== null && suggestions.uploadId === uploadId;
 
   return (
     <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
@@ -277,7 +498,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
           <CardContent className="flex flex-col gap-3">
             {isCreate ? (
               <ImageUpload
-                disabled={saving}
+                disabled={interactionLocked}
                 previewUrl={previewUrl}
                 onUploaded={({ uploadId: nextUploadId, previewUrl: nextPreviewUrl }) => {
                   setUploadId(nextUploadId);
@@ -321,9 +542,65 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
             {isCreate ? (
               <AiRecognition
                 uploadId={uploadId}
-                disabled={saving}
-                onSuggest={applyAiSuggestions}
+                disabled={interactionLocked}
+                onSuggest={handleSuggest}
+                onStatusChange={handleRecognitionStatus}
               />
+            ) : null}
+
+            {shouldShowSuggestions ? (
+              <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+                <div>
+                  <p className="text-sm font-medium">可采用的识别建议</p>
+                  <p className="text-xs text-muted-foreground">
+                    仅点击「采用」时写入对应字段；手动填写且非空的值不会被覆盖。
+                  </p>
+                </div>
+                <ul className="flex flex-col gap-1.5">
+                  {SUGGESTION_ROWS.map(({ field, label }) => {
+                    const value = suggestionValue(field);
+                    const display =
+                      field === "categoryId"
+                        ? value
+                          ? categories.find((category) => category.id === value)?.name ??
+                            "不可用分类"
+                          : null
+                        : value;
+                    const current = currentSuggestionValue(field).trim();
+                    const adopted = Boolean(value) && current === value;
+                    const adoptable = canAdoptField(field);
+                    return (
+                      <li key={field} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="w-12 shrink-0 text-muted-foreground">{label}</span>
+                        <span className="flex-1 truncate">{display ?? "未识别"}</span>
+                        {value ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={!adoptable || interactionLocked || adopted}
+                            title={
+                              adoptable
+                                ? "采用该建议"
+                                : "该字段已手动填写，不自动覆盖"
+                            }
+                            onClick={() => adoptSuggestion(field)}
+                          >
+                            {adopted ? "已采用" : "采用"}
+                          </Button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                  <li className="flex items-center justify-between gap-2 text-sm">
+                    <span className="w-12 shrink-0 text-muted-foreground">材质</span>
+                    <span className="flex-1 truncate">
+                      {suggestions?.values.material ?? "未识别"}
+                    </span>
+                    <span className="text-xs text-muted-foreground">只读</span>
+                  </li>
+                </ul>
+              </div>
             ) : null}
           </CardContent>
         </Card>
@@ -507,12 +784,31 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
           {optionsError}，请刷新页面后重试。
         </p>
       ) : null}
+
+      {unknownSave ? (
+        <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
+          上次保存的结果未知。请先点击「重试上次保存」，客户端会用原始请求标识和原始内容确认结果；
+          确认前不会创建新记录。
+        </div>
+      ) : null}
+
       {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" disabled={saveDisabled} size="lg">
-          {saving ? "保存中…" : isCreate ? "保存衣物" : "保存修改"}
-        </Button>
+        {unknownSave ? (
+          <Button
+            type="button"
+            size="lg"
+            disabled={saving}
+            onClick={() => void retryUnknownSave()}
+          >
+            {saving ? "确认中…" : "重试上次保存"}
+          </Button>
+        ) : (
+          <Button type="submit" disabled={saveDisabled} size="lg">
+            {saving ? "保存中…" : isCreate ? "保存衣物" : "保存修改"}
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -522,7 +818,7 @@ export function ClothingForm({ mode, item }: ClothingFormProps) {
         >
           取消
         </Button>
-        {isCreate && !uploadReady ? (
+        {isCreate && !uploadReady && !unknownSave ? (
           <span className="text-sm text-muted-foreground">
             上传成功后即可保存
           </span>

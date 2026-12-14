@@ -29,7 +29,7 @@ export default function RegisterPage() {
     e.preventDefault();
     setLoading(true);
 
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -43,8 +43,13 @@ export default function RegisterPage() {
       return;
     }
 
-    toast.success("注册成功！");
-    router.push("/");
+    if (data.session) {
+      toast.success("注册成功，正在进入衣柜");
+      router.push("/wardrobe");
+    } else {
+      toast.success("注册成功，请登录");
+      router.push("/auth/login");
+    }
     router.refresh();
   }
 

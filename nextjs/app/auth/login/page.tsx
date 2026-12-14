@@ -40,7 +40,7 @@ export default function LoginPage() {
     }
 
     toast.success("登录成功");
-    router.push("/");
+    router.push("/wardrobe");
     router.refresh();
   }
 
