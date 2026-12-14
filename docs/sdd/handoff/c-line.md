@@ -124,6 +124,7 @@ npm run build
 | 失败后用原图重试 | 通过 | 同 `uploadId` 保存 `201` |
 | 复用已绑定图片 | 通过 | `409 UPLOAD_ALREADY_USED` |
 | 自定义分类「雨具」改类 | 通过 | A 线 `POST /api/categories` 建类；PATCH 后「雨具」命中、「外套」不再命中 |
+| 并发删除分类与衣物改类 | 通过 | `DELETE /api/categories/{id}` 与 `PATCH /api/clothing/{id}` 并发：删除 `409 CATEGORY_IN_USE`、改类 `200`；终态无孤立 `category_id`；衣物移走后空分类再删除 `204` |
 | 详情/编辑页 | 通过 | SSR 渲染 `200`，含原图片、分类、已填字段与编辑入口 |
 | 两个账号隔离 | 通过 | B 的列表 `total=0`，读/改 A 的衣物 `404`，A 的自定义分类筛选 `404` |
 | AI 识别（`MODEL=mock`） | 通过 | 返回 `categoryId=上衣`、颜色/风格/季节/材质 |
