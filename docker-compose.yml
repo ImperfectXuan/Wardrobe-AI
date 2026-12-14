@@ -1,4 +1,6 @@
 # docker-compose.yml
+# 宿主机端口可用 .env 覆盖。容器之间仍走服务名和容器端口。
+# MinIO 桶参数与模型运行参数由 B 线给出，在这里合并进同一份启动配置。
 
 services:
   db:
@@ -8,35 +10,66 @@ services:
       POSTGRES_DB: wardrobe
     volumes:
       - db_data:/var/lib/postgresql/data
-      - ./supabase/migrations:/docker-entrypoint-initdb.d
+      - ./supabase/docker-init:/docker-entrypoint-initdb.d
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d wardrobe"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   supabase-auth:
     image: supabase/gotrue:v2.164.0
     environment:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: ${GOTRUE_API_EXTERNAL_URL:-http://localhost:8000/auth/v1}
+      GOTRUE_API_EXTERNAL_URL: ${GOTRUE_API_EXTERNAL_URL:-http://localhost:8000/auth/v1}
       GOTRUE_DB_DRIVER: postgres
       GOTRUE_DB_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/wardrobe?sslmode=disable
       GOTRUE_JWT_SECRET: ${JWT_SECRET}
       GOTRUE_JWT_EXP: 3600
-      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_SITE_URL: http://localhost:${NEXT_HOST_PORT:-3000}
+      GOTRUE_URI_ALLOW_LIST: http://localhost:${NEXT_HOST_PORT:-3000}/*
       GOTRUE_MAILER_AUTOCONFIRM: "true"
       GOTRUE_SMS_AUTOCONFIRM: "true"
       GOTRUE_DISABLE_SIGNUP: "false"
-      GOTRUE_EXTERNAL_EMAIL_ENABLED: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
       GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "9999:9999"
+      - "${AUTH_HOST_PORT:-9999}:9999"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9999/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  migrate:
+    image: postgres:16-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+      supabase-auth:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: wardrobe
+      MIGRATIONS_DIR: /migrations
+    volumes:
+      - ./supabase/migrations:/migrations:ro
+      - ./scripts/apply-migrations.sh:/apply-migrations.sh:ro
+    entrypoint: ["/bin/sh", "/apply-migrations.sh"]
+    restart: "no"
 
   supabase-storage:
     image: supabase/storage-api:v1.14.0
@@ -61,7 +94,7 @@ services:
       minio:
         condition: service_healthy
     ports:
-      - "5000:5000"
+      - "${STORAGE_HOST_PORT:-5001}:5000"
 
   supabase-rest:
     image: postgrest/postgrest:v12.2.3
@@ -74,8 +107,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
-      - "3001:3000"
+      - "${REST_HOST_PORT:-3001}:3000"
 
   supabase-kong:
     image: kong:3.7
@@ -87,18 +122,20 @@ services:
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ERROR_LOG: /dev/stderr
       KONG_ADMIN_LISTEN: 0.0.0.0:8001
-      KONG_PLUGINS: bundled,oidc
+      KONG_PLUGINS: bundled
     volumes:
       - ./kong.yml:/var/lib/kong/kong.yml
     depends_on:
-      - supabase-auth
-      - supabase-rest
-      - supabase-storage
+      supabase-auth:
+        condition: service_started
+      supabase-rest:
+        condition: service_started
     ports:
-      - "8000:8000"
+      - "${KONG_HTTP_PORT:-8000}:8000"
 
   minio:
-    image: minio/minio:latest
+    # Docker Hub 上的 minio/minio 已无法匿名拉取，改用本机可拉取的 Chainguard 镜像。
+    image: cgr.dev/chainguard/minio:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -112,29 +149,29 @@ services:
       test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 10s
 
   minio-init:
-    image: minio/mc
+    image: cgr.dev/chainguard/minio:latest
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: |
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD};
-      mc mb local/${MINIO_BUCKET} --ignore-existing;
-      mc anonymous set download local/${MINIO_BUCKET};
-      "
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD}
+        mc mb local/${MINIO_BUCKET} --ignore-existing
+        mc anonymous set none local/${MINIO_BUCKET}
 
   fastapi:
     build: ./fastapi
     environment:
-      MODEL: ${MODEL}
+      MODEL: ${MODEL:-mock}
       BAILIAN_API_KEY: ${BAILIAN_API_KEY}
       BAILIAN_MODEL: ${BAILIAN_MODEL}
       OLLAMA_HOST: http://ollama:11434
-    depends_on:
-      - ollama
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-minicpm-v:latest}
     volumes:
       - ./fastapi/app:/app
     ports:
@@ -143,6 +180,7 @@ services:
 
   ollama:
     image: ollama/ollama:latest
+    profiles: ["ollama"]
     volumes:
       - ollama_data:/root/.ollama
     ports:
@@ -154,6 +192,7 @@ services:
       dockerfile: Dockerfile
     environment:
       NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+      SUPABASE_INTERNAL_URL: ${SUPABASE_INTERNAL_URL:-http://supabase-kong:8000}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
       NEXT_PUBLIC_MINIO_ENDPOINT: ${NEXT_PUBLIC_MINIO_ENDPOINT}
@@ -161,17 +200,19 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
       MINIO_BUCKET: ${MINIO_BUCKET}
+      MINIO_INTERNAL_ENDPOINT: ${MINIO_INTERNAL_ENDPOINT:-minio}
+      MINIO_SIGN_ENDPOINT: ${MINIO_SIGN_ENDPOINT:-minio}
+      CLEANUP_SECRET: ${CLEANUP_SECRET:-}
       FASTAPI_URL: ${FASTAPI_URL}
     volumes:
       - ./nextjs:/app
       - /app/node_modules
       - /app/.next
     ports:
-      - "3000:3000"
+      - "${NEXT_HOST_PORT:-3000}:3000"
     depends_on:
-      - supabase-kong
-      - minio
-      - fastapi
+      supabase-kong:
+        condition: service_started
 
 volumes:
   db_data:
