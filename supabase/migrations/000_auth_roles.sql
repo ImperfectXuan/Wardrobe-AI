@@ -1,6 +1,27 @@
 -- GoTrue 已创建 auth.users 之后执行。
--- 角色由 docker-init 创建：CREATE ROLE 不能放进迁移事务。
--- 本文件只做授权和函数，可以和版本登记一起提交或一起回滚。
+-- 角色创建留在本文件：Docker 不会对已有数据目录重跑 docker-init。
+-- 本文件和版本登记在同一个事务里提交，失败时一起回滚。
+
+DO $$
+BEGIN
+  CREATE ROLE anon NOLOGIN NOINHERIT;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  CREATE ROLE authenticated NOLOGIN NOINHERIT;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  CREATE ROLE service_role NOLOGIN NOINHERIT BYPASSRLS;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
 
 ALTER ROLE service_role BYPASSRLS;
 GRANT anon, authenticated, service_role TO postgres;
