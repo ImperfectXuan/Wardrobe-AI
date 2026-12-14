@@ -18,5 +18,7 @@ class ClothingAttributes(BaseModel):
 class RecognizeResponse(BaseModel):
     success: bool
     data: ClothingAttributes | None = None
+    # 稳定错误码：RECOGNITION_TIMEOUT / RECOGNITION_FAILED / IMAGE_FETCH_FAILED
+    error_code: str | None = None
     error: str | None = None
     model: str | None = None

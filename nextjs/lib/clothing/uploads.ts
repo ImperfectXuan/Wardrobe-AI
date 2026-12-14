@@ -6,12 +6,21 @@ import {
   putObject,
   removeObject,
 } from "@/lib/minio";
+import {
+  type CleanupDeps,
+  type CleanupResult,
+  isObjectMissingError,
+  runUploadCleanup,
+} from "@/lib/clothing/cleanup";
 import type {
   SupportedImageMediaType,
   UploadRecord,
   UploadResult,
   UploadStatus,
 } from "@/lib/clothing/types";
+
+export type { CleanupDeps, CleanupResult };
+export { isObjectMissingError, runUploadCleanup };
 
 export const MAX_IMAGE_BYTES = 10_485_760;
 export const TEMP_UPLOAD_TTL_HOURS = 24;
@@ -21,37 +30,9 @@ export function previewUrlFor(uploadId: string): string {
   return `/api/clothing/uploads/${uploadId}/image`;
 }
 
-interface DetectedImage {
-  mediaType: SupportedImageMediaType;
-  extension: string;
-}
-
-/** 按文件头判定真实格式，拒绝伪装扩展名 */
-export function detectImageType(buffer: Buffer): DetectedImage | null {
-  if (buffer.length < 12) return null;
-
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return { mediaType: "image/jpeg", extension: "jpg" };
-  }
-
-  const pngSignature = Buffer.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  ]);
-  if (buffer.subarray(0, 8).equals(pngSignature)) {
-    return { mediaType: "image/png", extension: "png" };
-  }
-
-  if (
-    buffer.toString("ascii", 0, 4) === "RIFF" &&
-    buffer.toString("ascii", 8, 12) === "WEBP"
-  ) {
-    return { mediaType: "image/webp", extension: "webp" };
-  }
-
-  return null;
-}
-
-export function isSupportedImageType(mediaType: string): mediaType is SupportedImageMediaType {
+export function isSupportedImageType(
+  mediaType: string
+): mediaType is SupportedImageMediaType {
   return (
     mediaType === "image/jpeg" ||
     mediaType === "image/png" ||
@@ -95,7 +76,9 @@ export async function createUploadRecord(
   byteSize: number
 ): Promise<UploadRecord> {
   const supabase = await createServiceSupabase();
-  const objectKey = `users/${userId}/uploads/${randomUUID()}.${mediaType === "image/jpeg" ? "jpg" : mediaType === "image/png" ? "png" : "webp"}`;
+  const extension =
+    mediaType === "image/jpeg" ? "jpg" : mediaType === "image/png" ? "png" : "webp";
+  const objectKey = `users/${userId}/uploads/${randomUUID()}.${extension}`;
   const expiresAt = new Date(
     Date.now() + TEMP_UPLOAD_TTL_HOURS * 60 * 60 * 1000
   ).toISOString();
@@ -122,7 +105,9 @@ export async function createUploadRecord(
 }
 
 /** 仅允许 uploading → ready；清理接管后不返回有效标识 */
-export async function markUploadReady(uploadId: string): Promise<UploadRecord | null> {
+export async function markUploadReady(
+  uploadId: string
+): Promise<UploadRecord | null> {
   const supabase = await createServiceSupabase();
   const { data, error } = await supabase
     .from("clothing_uploads")
@@ -181,20 +166,32 @@ export async function getReadableUpload(
   return { ok: true, record };
 }
 
+export type RecognitionImageResult =
+  | { ok: true; url: string; mediaType: SupportedImageMediaType }
+  | { ok: false; reason: "NOT_FOUND" | "UPLOAD_EXPIRED" | "NOT_READY" };
+
 /**
  * 识别用短时签名地址。仅接受本人、未过期的 ready 记录。
  * 调用方须先完成会话校验并传入已验证 userId。
+ * 不在此处记录签名地址。
  */
 export async function getRecognitionImageUrl(
   uploadId: string,
   userId: string
-): Promise<string | null> {
+): Promise<RecognitionImageResult> {
   const record = await getUploadRecord(uploadId, userId);
-  if (!record) return null;
-  if (record.status !== "ready") return null;
-  if (isExpired(record)) return null;
+  if (!record) return { ok: false, reason: "NOT_FOUND" };
+  if (record.status === "deleting") return { ok: false, reason: "NOT_FOUND" };
+  if (isExpired(record)) return { ok: false, reason: "UPLOAD_EXPIRED" };
+  if (record.status !== "ready") {
+    return { ok: false, reason: "NOT_READY" };
+  }
 
-  return presignedGetObject(record.objectKey, RECOGNITION_SIGNED_URL_TTL_SECONDS);
+  const url = await presignedGetObject(
+    record.objectKey,
+    RECOGNITION_SIGNED_URL_TTL_SECONDS
+  );
+  return { ok: true, url, mediaType: record.mediaType };
 }
 
 export async function readUploadObject(objectKey: string): Promise<Buffer> {
@@ -217,6 +214,75 @@ export interface UploadCreated extends UploadResult {
   record: UploadRecord;
 }
 
+export class UploadTakenError extends Error {
+  constructor() {
+    super("Upload was claimed by cleanup before completion");
+    this.name = "UploadTakenError";
+  }
+}
+
+/**
+ * 对象删除失败时保留 deleting 供清理重试，不直接丢行。
+ */
+async function compensateFailedUpload(
+  record: UploadRecord,
+  options: { objectMayExist: boolean }
+): Promise<void> {
+  if (options.objectMayExist) {
+    try {
+      await removeObject(record.objectKey);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const notFound = isObjectMissing(message);
+      if (!notFound) {
+        await markUploadDeletingForRetry(record.id);
+        console.error("Upload compensation deferred to cleanup", {
+          uploadId: record.id,
+          error: message,
+        });
+        return;
+      }
+    }
+  }
+
+  await hardDeleteUploadRecord(record.id);
+}
+
+function isObjectMissing(message: string): boolean {
+  return isObjectMissingError(message);
+}
+
+async function markUploadDeletingForRetry(uploadId: string): Promise<void> {
+  const supabase = await createServiceSupabase();
+  const { error } = await supabase
+    .from("clothing_uploads")
+    .update({ status: "deleting", updated_at: new Date().toISOString() })
+    .eq("id", uploadId)
+    .neq("status", "attached")
+    .neq("status", "deleting");
+  if (error) {
+    console.error("Failed to mark upload deleting for retry", {
+      uploadId,
+      error: error.message,
+    });
+  }
+}
+
+async function hardDeleteUploadRecord(uploadId: string): Promise<void> {
+  const supabase = await createServiceSupabase();
+  const { error } = await supabase
+    .from("clothing_uploads")
+    .delete()
+    .eq("id", uploadId)
+    .in("status", ["uploading", "deleting"]);
+  if (error) {
+    console.error("Failed to delete upload record", {
+      uploadId,
+      error: error.message,
+    });
+  }
+}
+
 /**
  * 上传主流程：校验后的字节写入临时记录与私有桶。
  * 对象写入成功但清理已接管时，回滚对象并抛出 UPLOAD_EXPIRED。
@@ -231,14 +297,13 @@ export async function createImageUpload(
   try {
     await storeUploadObject(record.objectKey, body, mediaType);
   } catch (error) {
-    await deleteUploadQuietly(record.objectKey);
-    await hardDeleteUploadRecord(record.id);
+    await compensateFailedUpload(record, { objectMayExist: true });
     throw error;
   }
 
   const ready = await markUploadReady(record.id);
   if (!ready) {
-    await deleteUploadQuietly(record.objectKey);
+    await compensateFailedUpload(record, { objectMayExist: true });
     throw new UploadTakenError();
   }
 
@@ -249,128 +314,66 @@ export async function createImageUpload(
   };
 }
 
-export class UploadTakenError extends Error {
-  constructor() {
-    super("Upload was claimed by cleanup before completion");
-    this.name = "UploadTakenError";
-  }
-}
-
-async function deleteUploadQuietly(objectKey: string): Promise<void> {
-  try {
-    await removeObject(objectKey);
-  } catch (error) {
-    console.error("Failed to remove orphan upload object", {
-      objectKey,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
-
-async function hardDeleteUploadRecord(uploadId: string): Promise<void> {
-  const supabase = await createServiceSupabase();
-  const { error } = await supabase
-    .from("clothing_uploads")
-    .delete()
-    .eq("id", uploadId)
-    .eq("status", "uploading");
-  if (error) {
-    console.error("Failed to delete upload record", {
-      uploadId,
-      error: error.message,
-    });
-  }
-}
-
-export interface CleanupResult {
-  scanned: number;
-  deleted: number;
-  failed: number;
-}
-
-/**
- * 清理过期的 uploading/ready 与未完成的 deleting。
- * 先置 deleting 再删对象；删除失败保留 deleting 供重试。
- * 与保存事务争用同一行：只清理 expires_at 已过期且非 attached 的记录。
- */
+/** 仅由服务端任务调用；可注入替身做受控测试 */
 export async function cleanupExpiredUploads(
-  now: Date = new Date()
+  now: Date = new Date(),
+  deps: CleanupDeps = defaultCleanupDeps()
 ): Promise<CleanupResult> {
-  const supabase = await createServiceSupabase();
-  const nowIso = now.toISOString();
+  return runUploadCleanup(now, deps);
+}
 
-  const { data: candidates, error: selectError } = await supabase
-    .from("clothing_uploads")
-    .select(
-      "id,user_id,object_key,media_type,byte_size,status,expires_at,clothing_id,created_at,updated_at"
-    )
-    .neq("status", "attached")
-    .lt("expires_at", nowIso);
-
-  if (selectError) {
-    throw new Error(selectError.message);
-  }
-
-  const targets = (candidates ?? []).map(rowToRecord);
-  const seen = new Set<string>();
-  let deleted = 0;
-  let failed = 0;
-
-  for (const record of targets) {
-    if (seen.has(record.id)) continue;
-    seen.add(record.id);
-
-    // 置为 deleting，抢在录入绑定之前认领
-    const { error: claimError } = await supabase
-      .from("clothing_uploads")
-      .update({ status: "deleting", updated_at: nowIso })
-      .eq("id", record.id)
-      .in("status", ["uploading", "ready", "deleting"])
-      .neq("status", "attached");
-
-    if (claimError) {
-      failed += 1;
-      console.error("Cleanup failed to claim upload", {
-        uploadId: record.id,
-        error: claimError.message,
-      });
-      continue;
-    }
-
-    try {
-      await removeObject(record.objectKey);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const notFound =
-        message.toLowerCase().includes("not found") ||
-        message.toLowerCase().includes("nosuchkey");
-      if (!notFound) {
-        failed += 1;
-        console.error("Cleanup failed to remove object", {
-          uploadId: record.id,
-          objectKey: record.objectKey,
-          error: message,
-        });
-        continue;
+function defaultCleanupDeps(): CleanupDeps {
+  return {
+    async listExpiredCandidates(nowIso: string): Promise<UploadRecord[]> {
+      const supabase = await createServiceSupabase();
+      const { data, error } = await supabase
+        .from("clothing_uploads")
+        .select(
+          "id,user_id,object_key,media_type,byte_size,status,expires_at,clothing_id,created_at"
+        )
+        .neq("status", "attached")
+        .lt("expires_at", nowIso);
+      if (error) {
+        throw new Error(error.message);
       }
-    }
+      return (data ?? []).map(rowToRecord);
+    },
 
-    const { error: deleteError } = await supabase
-      .from("clothing_uploads")
-      .delete()
-      .eq("id", record.id)
-      .eq("status", "deleting");
+    async claimForDeletion(record, nowIso): Promise<UploadRecord | null> {
+      const supabase = await createServiceSupabase();
+      const { data, error } = await supabase
+        .from("clothing_uploads")
+        .update({ status: "deleting", updated_at: nowIso })
+        .eq("id", record.id)
+        .in("status", ["uploading", "ready", "deleting"])
+        .neq("status", "attached")
+        .lt("expires_at", nowIso)
+        .select(
+          "id,user_id,object_key,media_type,byte_size,status,expires_at,clothing_id,created_at"
+        );
+      if (error) {
+        throw new Error(error.message);
+      }
+      if (!data || data.length === 0) {
+        return null;
+      }
+      return rowToRecord(data[0]);
+    },
 
-    if (deleteError) {
-      failed += 1;
-      console.error("Cleanup failed to delete upload row", {
-        uploadId: record.id,
-        error: deleteError.message,
-      });
-      continue;
-    }
-    deleted += 1;
-  }
+    async removeObject(objectKey: string): Promise<void> {
+      await removeObject(objectKey);
+    },
 
-  return { scanned: seen.size, deleted, failed };
+    async deleteRecord(uploadId: string): Promise<void> {
+      const supabase = await createServiceSupabase();
+      const { error } = await supabase
+        .from("clothing_uploads")
+        .delete()
+        .eq("id", uploadId)
+        .eq("status", "deleting");
+      if (error) {
+        throw new Error(error.message);
+      }
+    },
+  };
 }

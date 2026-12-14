@@ -93,13 +93,8 @@ export function AiRecognition({
         | { error?: { code?: string; message?: string } }
         | null;
 
-      // 迟到结果：换图、重新识别或跳过后不再应用
+      // 迟到结果：换图、重新识别或跳过后不得覆盖任何状态（含 loading）
       if (seq !== requestSeq.current || activeUploadId.current !== uploadId) {
-        setState((prev) =>
-          prev.status === "loading"
-            ? { ...prev, status: "stale", message: "已忽略过期识别结果" }
-            : prev
-        );
         emitStatus("stale", "已忽略过期识别结果");
         return;
       }
