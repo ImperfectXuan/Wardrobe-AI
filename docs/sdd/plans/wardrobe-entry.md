@@ -24,6 +24,7 @@
 - **开工**。按 [图片上传方案](../design/wardrobe-image-upload.md) 写单图校验、存储和预览。按 [AI 识别方案](../design/wardrobe-ai-entry.md) 用固定上传记录和模拟模型结果开发识别接口及独立组件。两项共用同一张已上传图片。
 - **归属**。`supabase/migrations/003_clothing_uploads.sql`、`nextjs/app/api/clothing/uploads/`、`nextjs/lib/clothing/uploads.ts`、`nextjs/components/wardrobe/image-upload.tsx`、`nextjs/app/api/clothing/ai/recognize/`、`nextjs/components/wardrobe/ai-recognition.tsx` 和 `fastapi/app/` 的识别改动。
 - **分两次交付**。B1 先交上传、预览、私有读取和清理，让 C 线用真实 `uploadId` 验收手工流程。B2 再交识别请求、同图复用和可回传建议的组件，含三种图片格式及模型失败验证。C 线负责把两个组件接入衣物表单。
+- **B2 云模型增量**。按 [云模型接入方案](../design/cloud-model-api.md) 复用百炼 API。接手正在开发的 B 线时，可直接使用 [增量开发提示词](cloud-model-api-b-line.md)。运行配置归 A 线合入，浏览器接口继续按共享契约执行。
 
 ### C 线 · 衣物录入、查询与表单集成
 
