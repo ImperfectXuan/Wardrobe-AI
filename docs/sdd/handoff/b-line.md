@@ -208,6 +208,19 @@ curl -X POST localhost:3000/api/clothing/ai/recognize \
 
 按后续确定的样本、真值和计分口径单独验收；本分支仅保证接口连通、建议回填与人工修正流程。
 
+## 与 A 线的启动配置同步（2026-12-14）
+
+- 分支 `feat/wardrobe-foundation-categories`（环境 `9df0194`，分类 `792cca5`），基线仍 `c6e0dac`。
+- 端口占用时的验证栈 `wardrobe-a`：Postgres **5433**、Auth **9998**、PostgREST **3002**、Kong **8010**、Next **3010**；容器内地址不变。
+- 启动：`docker compose up -d db supabase-auth migrate supabase-rest supabase-kong`；补跑迁移 `docker compose run --rm --no-deps migrate`。
+- 迁移顺序：空库先建 auth schema（`search_path` 以 auth 开头）→ GoTrue `/health` → `000_auth_roles` → `001_schema` → `002_clothing_categories`；**003/004 由 B/C 追加同一入口**，已应用文件会跳过。
+- 浏览器 cookie 按 `NEXT_PUBLIC_SUPABASE_URL` 主机名生成；容器内 Next 需 `SUPABASE_INTERNAL_URL=http://supabase-kong:8000`，勿把公开地址改成 Docker 主机名。
+- MinIO 已合入 B 线参数：私有桶、`MINIO_INTERNAL_ENDPOINT` / `MINIO_SIGN_ENDPOINT` / `CLEANUP_SECRET`、`FILE_SIZE_LIMIT=10485760`。**镜像改为 `cgr.dev/chainguard/minio:latest`**（Docker Hub minio/minio、minio/mc 已不可匿名拉取）。
+- FastAPI：`OLLAMA_MODEL`，`MODEL` 默认 `mock`；Ollama 在 profile `ollama`，需要时 `docker compose --profile ollama up`。
+- 默认分类固定 ID：`a1000000-0000-4000-8000-000000000001`..`0005`（上衣、裤子、外套、鞋子、配饰）。B 线 `matchCategoryByName` 在表缺失/PostgREST 未刷新时回退到这些 ID。
+- 补跑 003/004 后执行 `NOTIFY pgrst, 'reload schema';`。
+- A 线栈上 `/api/clothing/uploads` 仍为 404（未含 B 应用代码），联调 B 接口需合入 `feat/wardrobe-media-ai` 后起 Next。
+
 ## 与 C 线的接口差异同步（2026-12-14）
 
 以下来自 C 线，B 线行为保持不变，仅记录接缝：

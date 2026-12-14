@@ -5,7 +5,14 @@ export interface MatchedCategory {
   name: string;
 }
 
-const FALLBACK_DEFAULT_NAMES = ["上衣", "裤子", "外套", "鞋子", "配饰"] as const;
+// A 线 002 固定默认分类 ID（owner_id IS NULL），002 已应用时以库内为准
+const FALLBACK_DEFAULTS: readonly { id: string; name: string }[] = [
+  { id: "a1000000-0000-4000-8000-000000000001", name: "上衣" },
+  { id: "a1000000-0000-4000-8000-000000000002", name: "裤子" },
+  { id: "a1000000-0000-4000-8000-000000000003", name: "外套" },
+  { id: "a1000000-0000-4000-8000-000000000004", name: "鞋子" },
+  { id: "a1000000-0000-4000-8000-000000000005", name: "配饰" },
+];
 
 /**
  * 按名称在默认分类与本人自定义分类中匹配。
@@ -65,11 +72,10 @@ export async function matchCategoryByName(
 }
 
 function fallbackMatch(name: string): MatchedCategory | null {
-  const hit = FALLBACK_DEFAULT_NAMES.find(
-    (item) => item === name.trim()
-  );
+  const trimmed = name.trim();
+  const hit = FALLBACK_DEFAULTS.find((item) => item.name === trimmed);
   if (!hit) return null;
-  return { id: null, name: hit };
+  return { id: hit.id, name: hit.name };
 }
 
 function isMissingTable(error: unknown): boolean {
