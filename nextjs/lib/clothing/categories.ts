@@ -23,7 +23,7 @@ export async function matchCategoryByName(
   try {
     const { data, error } = await supabase
       .from("clothing_categories")
-      .select("id, name, owner_id, is_default")
+      .select("id, name, owner_id")
       .or(`owner_id.is.null,owner_id.eq.${userId}`)
       .ilike("name", name)
       .limit(8);
@@ -44,8 +44,9 @@ export async function matchCategoryByName(
     const exact = rows.filter(
       (row) => row.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
     );
+    // 002 用 owner_id IS NULL 表示默认分类（没有 is_default 列）。
     const preferred =
-      exact.find((row) => row.is_default || row.owner_id == null) ??
+      exact.find((row) => row.owner_id == null) ??
       exact[0] ??
       rows[0];
 
